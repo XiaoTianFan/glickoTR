@@ -1,31 +1,81 @@
-# GlickoTR: A Modified Glicko-2 Rating System for Tennis
+# GlickoTR for tennis
 
 [![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD%203--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
-This project implements `glickoTR` (Glicko Tennis Rating), a rating system based on the Glicko-2 algorithm, specifically adapted for tennis matches (UTR-ish Glicko2). It incorporates game score margins and weights matches based on their completeness (e.g., handling retirements and walkovers).
+GlickoTR estimates playing strength from the fraction of games a player wins against a given opponent. `RollingGlickoTR` updates everyone involved as soon as a match is confirmed, including a player's first match. The most recent five results for **each player** can influence an update. Singles and doubles share the same player state.
 
-This implementation is derived from the original Python `glicko2` library by Heungsub Lee.
+Use Python 3.9 or newer. Copy `glickoTR.py` into your project or import it from this checkout. The engine, tests and simulations use only the Python standard library. `ntrp.py` provides the optional display conversion for the YWD ladder.
 
-## Features
+## Record a result
 
-*   **Tennis-Specific Adjustments:** Uses the game win percentage (`player_games / total_games`) as the match outcome instead of just win/loss.
-*   **Match Completeness Weighting:**
-    *   `COMPLETED` matches receive full weight (1.0).
-    *   `RETIRED` matches receive partial weight based on the number of games played (linearly scaled up to 18 games, capped at 0.8 weight).
-    *   `WALKOVER` matches receive zero weight (0.0).
-*   **Standard Glicko-2 Mechanics:** Utilizes the core Glicko-2 concepts of rating (μ), rating deviation (φ), and volatility (σ).
-*   **Convenience Functions:** Includes methods for rating single matches (`rate_tennis_match`) and batch processing results over a rating period (`rate`).
-*   **Match Quality Estimation:** Provides a function (`quality_1vs1`) to estimate how competitive a potential matchup is likely to be.
+```python
+from glickoTR import RollingGlickoTR, State
+from ntrp import estimate
 
-## Installation
+ladder = RollingGlickoTR()
+a, b, c, d = State(), State(), State(), State()
 
-Currently, this is a single-file module. To use it, simply place `glickoTR.py` in your project directory or ensure it's in your Python path.
+# A wins 6–3, 6–4. Pass game totals, including each set tiebreak as one game.
+a, b = ladder.match(a, b, 12, 7)
+print(f"{a.mu:.2f}  Estimated NTRP {estimate(a.mu):.2f}")
 
-**Dependencies:**
-*   Python 3.x
-*   `math` (standard library)
+# A now has two observations and C has one. This match consists only of points.
+a, c = ladder.match(a, c, 8, 10, tiebreak=True)
 
-## Usage
+# Doubles on a public event card. All four updates use the same snapshot.
+(a, d), (b, c) = ladder.teams((a, d), (b, c), 6, 4, public=True)
+```
+
+Each call returns new, immutable states. Save **all** returned states together. A state contains `mu`, `phi`, `sigma` and `recent`, a tuple of up to four `Observation` objects, newest first. Saving only the mean loses the window. For a preview, calculate with the same inputs and discard the return value. For a correction, start at the original pre-match states and replay subsequent matches that involve any changed player, adding their opponents and partners as you go. Keep the original confirmation order.
+
+## How the rolling update works
+
+1. Freeze the opponents' pre-match rating and deviation for both sides. In doubles use the two opponents' arithmetic means. A player's own uncertainty, history and update remain individual.
+2. Record the share of games won. Standard matches have weight 1. A points-only contest uses point share at 0.6. A retirement uses `0.8 × min(1, games / 18)`. Public events multiply the weight by 1.5. A walkover contributes zero and leaves the window intact. A tiebreak **within a set** contributes one game. Optional point details are never added to that total.
+3. Use the current match and up to four prior observations for that player. Assign the following fractions of each match's own weight, from newest to oldest.
+
+| Results available | Current | Previous | Two back | Three back | Four back |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 75% | | | | |
+| 2 | 75% | 15% | | | |
+| 3 | 75% | 15% | 6% | | |
+| 4 | 75% | 15% | 6% | 3% | |
+| 5 or more | 75% | 15% | 6% | 3% | 1% |
+
+The first result moves the rating immediately. The remaining fractions of that result enter as the player returns. No renormalization is applied to short windows. Each observation contributes at most its full base weight over its lifetime. A player with one match and a player with 50 matches use different amounts of history in the same encounter.
+
+For each observation, the expected game share is evaluated at the player's current mean against the **frozen** opponent. Let `s = 173.7178`, `g = 1 / sqrt(1 + 3 (opponent_phi / s)² / π²)` and `E = clamp(logistic(g (mu − opponent_mu) / s), 0.1, 0.9)`. With effective weight `w` and observed share `f` the update uses
+
+```text
+D = sum(w × g × (f − E))
+I = sum(w × g² × E × (1 − E))
+V = min(1e6, sum(w) / I)
+P = 1 / (1 / ((phi / s)² + sigma_new²) + I)
+mu_new  = clamp(mu + s × P × D, 0, 5000)
+phi_new = s × sqrt(P)
+```
+
+Volatility uses the site's GlickoTR equation with per-unit variance `V`, movement term `D` and `tau = 0.5`. The full expression is in `_volatility`. The one-match site reference is `RollingGlickoTR((1.0,))`. The older `Glicko2` API below retains its original defaults and batch equations for compatibility. Choose one engine for a history and replay from its initial ratings when changing engines.
+
+## Estimated NTRP
+
+`ntrp.estimate(mu)` interpolates linearly between these local reference points using the unrounded rating. Display two decimal places after the first result and a dash for unrated players.
+
+| GlickoTR | ≤1272 | 1438 | 1593 | 1659 | 1709 | 1830 | ≥2072 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Estimate | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 6.00 |
+
+These values are calibrated for one community. After replaying the history, 25 supplied reference players fell inside their intended bands. The four anchors at 2.50 set the lower plateau. Interior breakpoints use the midpoint of the gap between adjacent groups. The top of the 4.50–5.00 group sets 5.00. Two more equal half-point intervals reach the 6.00 ceiling, checked against the 6+ anchor. `fit_knots` reproduces the fit from six ascending sets of **post-replay** means. It rejects overlapping groups for review.
+
+This is an unofficial display scale. Two decimal places are a display convention and do not establish measured accuracy. The calibration group is also the fit sample. The estimate never enters the rating update or breaks ranking ties.
+
+## Verification
+
+Run `python3 -m unittest -v`. See [the simulation report](benchmarks/README.md) for the paired experiments, reproducible seeds, confidence intervals and tradeoffs. The [website](https://github.com/XiaoTianFan/YWD-deployment) uses the same equations in PostgreSQL. [Reference match vectors](benchmarks/reference.json) cover asynchronous player histories, the fifth and sixth matches, a retirement, a points-only contest and doubles.
+
+## Original fixed-period API
+
+The original API uses `Glicko2` and `Rating` for discrete rating periods. The examples below remain available for previous clients.
 
 ### 1. Initialize the Environment and Ratings
 
@@ -114,7 +164,7 @@ print(f"Estimated quality of P1 vs P2 matchup: {quality:.3f}") # Closer to 1.0 m
 
 **Note:** For more detailed examples and simulations, please refer to the `glickoTR_simulation_test.ipynb` notebook included in this repository.
 
-## Key Parameters
+### Fixed-period parameters
 
 The Glicko-2 system uses several parameters:
 
@@ -137,4 +187,4 @@ See the `LICENSE` file for the full license text.
 ## Acknowledgments
 
 *   Thanks to **Heungsub Lee** for the original Python `glicko2` implementation.
-*   Based on the Glicko-2 rating system developed by **Mark Glickman**. 
+*   Based on the Glicko-2 rating system developed by **Mark Glickman**.

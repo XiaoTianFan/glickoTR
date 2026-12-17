@@ -6,13 +6,18 @@
     A modified Glicko2 rating system tailored for tennis, incorporating
     game score margins and weighting for match completeness.
 
+    For immediate updates use RollingGlickoTR and State. Glicko2 and
+    Rating preserve the original API for fixed rating periods.
+
     Based on the original glicko2 implementation:
     :copyright: (c) 2012 by Heungsub Lee
     :license: BSD, see LICENSE for more details.
 """
 import math
+from dataclasses import dataclass
+from typing import Tuple
 
-__version__ = '0.1.dev'
+__version__ = '0.2.0'
 
 # Constants for match status
 COMPLETED = 'completed'
@@ -320,3 +325,133 @@ class Glicko2(object):
         # The closer expected_score_avg is to 0.5, the higher the quality.
         quality = 2 * (0.5 - abs(0.5 - expected_score_avg))
         return quality
+
+
+# ---- Rolling GlickoTR ----------------------------------------------------
+# Pre-match opponent snapshots are frozen. Each match releases one fraction
+# of its weight now and the rest over a player's next four results. Never
+# recompute an opponent using later outcomes when advancing a player's window.
+SCALE = 173.7178
+KERNEL = (0.75, 0.15, 0.06, 0.03, 0.01)
+
+
+@dataclass(frozen=True)
+class Observation:
+    opponent_mu: float
+    opponent_phi: float
+    fraction: float
+    weight: float
+
+
+@dataclass(frozen=True)
+class State:
+    mu: float = 1500.0
+    phi: float = 350.0
+    sigma: float = 0.06
+    recent: Tuple[Observation, ...] = ()  # most recent first
+
+
+def weight_for(games_a, games_b, *, status=COMPLETED, tiebreak=False, public=False):
+    """Standard sets use games. A standalone points-only contest has its own weight."""
+    if any(type(g) is not int or g < 0 for g in (games_a, games_b)):
+        raise ValueError("Games must be nonnegative integers")
+    if status == WALKOVER:
+        return 0.0
+    if status not in (COMPLETED, RETIRED):
+        raise ValueError("Unknown match status")
+    if games_a + games_b == 0:
+        raise ValueError("A scored match needs at least one game")
+    base = 0.6 if tiebreak else (
+        0.8 * min(1.0, (games_a + games_b) / 18.0) if status == RETIRED else 1.0
+    )
+    return base * (1.5 if public else 1.0)
+
+
+def impact(phi):
+    return 1.0 / math.sqrt(1.0 + 3.0 * (phi / SCALE) ** 2 / math.pi**2)
+
+
+def _expected(g, gap):
+    return max(0.1, min(0.9, 1.0 / (1.0 + math.exp(-g * gap / SCALE))))
+
+
+def expected_fraction(player, opponent):
+    return _expected(impact(opponent.phi), player.mu - opponent.mu)
+
+
+def _volatility(phi2, sigma, diff, variance):
+    # Match the production GlickoTR volatility equation (tau = 0.5).
+    # Bounded observations put the root close to log(sigma^2).
+    alpha = math.log(sigma**2)
+    base = phi2 + variance
+    x = alpha
+    for _ in range(10):
+        exp_x = math.exp(x)
+        step = 0.125 * exp_x * (diff**2 - base - exp_x) / (base + exp_x)**2
+        if abs(alpha + step - x) < 1e-14:
+            break
+        x = alpha + step
+    return math.exp(x / 2)
+
+
+class RollingGlickoTR:
+    """Process one result at a time, retaining up to four prior observations.
+
+    Carry each returned State into that person's next match. In a window
+    of size k, use the first k weights without renormalizing. A result can
+    therefore contribute at most its base weight over the player's career.
+    """
+
+    def __init__(self, kernel=KERNEL):
+        self.kernel = tuple(kernel)
+        if (not 1 <= len(self.kernel) <= 5
+                or not all(math.isfinite(k) and k > 0 for k in self.kernel)
+                or not math.isclose(sum(self.kernel), 1.0, rel_tol=0, abs_tol=1e-12)):
+            raise ValueError("Supply one to five positive weights summing to one")
+
+    def update(self, player, observation):
+        if observation.weight == 0:
+            return player
+        if not (0 <= player.mu <= 5000 and 0 < player.phi <= 5000 and 0 < player.sigma <= 1):
+            raise ValueError("Invalid player state")
+        window = (observation,) + player.recent[:len(self.kernel) - 1]
+        diff = info = mass = 0.0
+        for k, obs in zip(self.kernel, window):
+            if not (0 <= obs.opponent_mu <= 5000 and 0 < obs.opponent_phi <= 5000
+                    and 0 < obs.weight <= 1.5 and 0 <= obs.fraction <= 1):
+                raise ValueError("Invalid observation")
+            g = impact(obs.opponent_phi)
+            expected = _expected(g, player.mu - obs.opponent_mu)
+            weight = k * obs.weight
+            diff += weight * g * (obs.fraction - expected)
+            info += weight * g * g * expected * (1 - expected)
+            mass += weight
+        phi2 = (player.phi / SCALE)**2
+        sigma = _volatility(phi2, player.sigma, diff, min(1e6, mass / info))
+        posterior = 1 / (1 / (phi2 + sigma**2) + info)
+        mu = max(0.0, min(5000.0, player.mu + SCALE * posterior * diff))
+        return State(mu, SCALE * math.sqrt(posterior), sigma, window[:len(self.kernel) - 1])
+
+    def match(self, a, b, games_a, games_b, **options):
+        """Return two new states, always using both original pre-match ratings."""
+        left, right = self.teams((a,), (b,), games_a, games_b, **options)
+        return left[0], right[0]
+
+    def teams(self, left, right, games_a, games_b, **options):
+        """Update singles or doubles. Each partner keeps their own window."""
+        if len(left) != len(right) or len(left) not in (1, 2):
+            raise ValueError("Expected two sides of one or two players")
+        weight = weight_for(games_a, games_b, **options)
+        if weight == 0:
+            return tuple(left), tuple(right)
+        fraction = games_a / (games_a + games_b)
+
+        def side(players, opponents, share):
+            obs = Observation(
+                sum(p.mu for p in opponents) / len(opponents),
+                sum(p.phi for p in opponents) / len(opponents),
+                share, weight,
+            )
+            return tuple(self.update(p, obs) for p in players)
+
+        return side(left, right, fraction), side(right, left, 1 - fraction)
