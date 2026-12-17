@@ -6,8 +6,8 @@
     A modified Glicko2 rating system tailored for tennis, incorporating
     game score margins and weighting for match completeness.
 
-    For immediate updates use RollingGlickoTR and State. Glicko2 and
-    Rating preserve the original API for fixed rating periods.
+    RollingGlickoTR uses independent State and DoublesState histories.
+    Glicko2 and Rating preserve the original API for fixed rating periods.
 
     Based on the original glicko2 implementation:
     :copyright: (c) 2012 by Heungsub Lee
@@ -15,9 +15,10 @@
 """
 import math
 from dataclasses import dataclass
-from typing import Tuple
+from datetime import date
+from typing import Hashable, Tuple
 
-__version__ = '0.2.0'
+__version__ = '0.3.0'
 
 # Constants for match status
 COMPLETED = 'completed'
@@ -438,7 +439,16 @@ class RollingGlickoTR:
         return left[0], right[0]
 
     def teams(self, left, right, games_a, games_b, **options):
-        """Update singles or doubles. Each partner keeps their own window."""
+        """Singles use State, doubles require four independent DoublesStates."""
+        if len(left) == len(right) == 2:
+            return DoublesGlickoTR(self.kernel).teams(left, right, games_a, games_b, **options)
+        if len(left) != 1 or len(right) != 1 or not all(
+                isinstance(p, State) for p in (*left, *right)):
+            raise ValueError("Use singles states for singles and doubles states for doubles")
+        return self.legacy_teams(left, right, games_a, games_b, **options)
+
+    def legacy_teams(self, left, right, games_a, games_b, **options):
+        """v0.2 opponent averaging, retained for reproducible comparisons."""
         if len(left) != len(right) or len(left) not in (1, 2):
             raise ValueError("Expected two sides of one or two players")
         weight = weight_for(games_a, games_b, **options)
@@ -455,3 +465,153 @@ class RollingGlickoTR:
             return tuple(self.update(p, obs) for p in players)
 
         return side(left, right, fraction), side(right, left, 1 - fraction)
+
+
+# ---- Independent doubles ladder ----------------------------------------
+@dataclass(frozen=True)
+class Partnership:
+    matches: int = 0
+    mass: float = 0.
+    signal: float = 0.
+
+    @property
+    def effect(self):
+        if self.matches < 3:
+            return 0.
+        return max(-50., min(50., self.signal / (32. + self.mass)))
+
+
+@dataclass(frozen=True)
+class DoublesState:
+    player: Hashable
+    mu: float = 1500.
+    phi: float = 350.
+    sigma: float = .06
+    recent: Tuple[float, ...] = ()  # frozen allocations, newest first
+    partners: Tuple[Tuple[Hashable, Partnership], ...] = ()
+
+    def partnership(self, partner):
+        return dict(self.partners).get(partner.player, Partnership())
+
+
+class DoublesGlickoTR:
+    """Two teams with a common game-share forecast, separate individual updates.
+
+    Both partners carry the same copy of their partnership. A replay must load
+    all four pre-match states together. Never initialize from singles results.
+    """
+
+    def __init__(self, kernel=KERNEL, imbalance=.06, synergy=True):
+        self.kernel = RollingGlickoTR(kernel).kernel
+        if not 0 <= imbalance <= .5:
+            raise ValueError("Invalid imbalance penalty")
+        self.imbalance = imbalance
+        self.synergy = synergy
+
+    def strength(self, a, b):
+        link = a.partnership(b)
+        if link != b.partnership(a):
+            raise ValueError("Inconsistent partnership snapshots")
+        return ((a.mu + b.mu) / 2 - self.imbalance * abs(a.mu - b.mu)
+                + (link.effect if self.synergy else 0.))
+
+    def _forecast(self, left, right):
+        if len(left) != 2 or len(right) != 2:
+            raise ValueError("Doubles requires two players per side")
+        players = (*left, *right)
+        if not all(isinstance(p, DoublesState) and p.player is not None
+                   and 0 <= p.mu <= 5000 and 0 < p.phi <= 5000 and 0 < p.sigma <= 1
+                   for p in players) or len({p.player for p in players}) != 4:
+            raise ValueError("Doubles requires four distinct doubles states")
+        g = impact(math.sqrt(sum(p.phi**2 for p in players) / 4))
+        return g, _expected(g, self.strength(*left) - self.strength(*right))
+
+    def expected_fraction(self, left, right):
+        return self._forecast(left, right)[1]
+
+    @staticmethod
+    def _gain(appearances, diverse):
+        # Repeated results with the same partner reveal less about the
+        # individual. Resume the full gain when both have other partners.
+        return .8 if diverse else max(.4, .8 / math.sqrt(1 + appearances / 12))
+
+    def teams(self, left, right, games_a, games_b, **options):
+        g, expected = self._forecast(left, right)
+        weight = weight_for(games_a, games_b, **options)
+        if weight == 0:
+            return tuple(left), tuple(right)
+        error = games_a / (games_a + games_b) - expected
+        # A team mean has derivative 1/2 for each member.
+        info = .25 * g**2 * expected * (1 - expected)
+        gradient = .5 * weight * g * error
+
+        def side(a, b, sign):
+            old = a.partnership(b)
+            # Without alternative partners, a persistent pair advantage is
+            # indistinguishable from individual ability. Exclude that evidence.
+            diverse = (any(k != b.player for k, _ in a.partners)
+                       and any(k != a.player for k, _ in b.partners))
+            mass = weight if diverse and self.synergy else 0.
+            sample = max(-300., min(300., old.effect + sign * error * 4 * SCALE / g))
+            link = Partnership(old.matches + 1, old.mass + mass, old.signal + mass * sample)
+
+            def posterior(p):
+                phi2 = (p.phi / SCALE)**2
+                sigma = _volatility(phi2, p.sigma, gradient, min(1e6, 1 / info))
+                return 1 / (1 / (phi2 + sigma**2) + weight * info), sigma
+
+            va, sa = posterior(a)
+            vb, sb = posterior(b)
+            gain = self._gain(old.matches, diverse)
+            budget = gain * sign * SCALE * (va + vb) * gradient
+            share = max(.2, min(.8, va / (va + vb)))
+
+            def update(p, partner, part, variance, sigma):
+                window = (budget * part,) + p.recent[:len(self.kernel) - 1]
+                movement = sum(k * delta for k, delta in zip(self.kernel, window))
+                mu = max(0., min(5000., p.mu + movement))
+                links = dict(p.partners)
+                links[partner.player] = link
+                return DoublesState(p.player, mu, SCALE * math.sqrt(variance), sigma,
+                                    window[:len(self.kernel) - 1], tuple(links.items()))
+
+            return update(a, b, share, va, sa), update(b, a, 1 - share, vb, sb)
+
+        return side(*left, 1), side(*right, -1)
+
+
+def replay(results, seeds=None):
+    """Replay confirmed results ordered by court date, then immutable sequence.
+
+    Each result has date (ISO YYYY-MM-DD), sequence, left, right, games and
+    optionally options for weight_for. Seeds apply to singles only. Each yield
+    is (result, before, after), with both tuples ordered as left then right.
+    Replaying a corrected list is also a reference for incremental cascades.
+    """
+    singles, doubles = dict(seeds or {}), {}
+    rating = RollingGlickoTR()
+    seen = set()
+
+    def order_key(row):
+        day, seq = row['date'], row['sequence']
+        if (not isinstance(day, str) or day != date.fromisoformat(day).isoformat()
+                or type(seq) is not int or seq < 0):
+            raise ValueError("Use YYYY-MM-DD dates and non-negative integer sequences")
+        return day, seq
+
+    for row in sorted(results, key=order_key):
+        if row['sequence'] in seen:
+            raise ValueError("Duplicate journal sequence")
+        seen.add(row['sequence'])
+        left, right = row['left'], row['right']
+        players = (*left, *right)
+        if len(set(players)) != len(players):
+            raise ValueError("Duplicate player")
+        paired = len(left) == 2
+        states = doubles if paired else singles
+        before = tuple(states.get(i) or (DoublesState(i) if paired else State()) for i in players)
+        a, b = rating.teams(before[:len(left)], before[len(left):], *row['games'],
+                            **row.get('options', {}))
+        after = a + b
+        states.update(zip(players, after))
+        yield row, before, after

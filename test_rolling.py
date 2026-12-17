@@ -4,7 +4,7 @@ import random
 import unittest
 from pathlib import Path
 
-from glickoTR import RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
+from glickoTR import replay, RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
 from ntrp import estimate, fit_knots, KNOTS, LEVELS
 
 
@@ -24,18 +24,16 @@ class RollingTests(unittest.TestCase):
         self.assertEqual((first, second), self.model.match(a, b, 6, 0))
 
     def test_shared_sql_vectors(self):
-        players = {}
         vectors = Path(__file__).parent / 'benchmarks' / 'reference.json'
-        for game in json.loads(vectors.read_text()):
+        rows = json.loads(vectors.read_text())
+        for game, before, after in replay(rows):
             a, b = game['left'], game['right']
-            left, right = self.model.teams(
-                [players.get(i, State()) for i in a], [players.get(i, State()) for i in b],
-                *game['games'], **game['options'])
+            left, right = after[:len(a)], after[len(a):]
             self.assertEqual(len(game['after']), len(a + b))
             for i, player, values in zip(a + b, left + right, game['after']):
                 for actual, expected in zip((player.mu, player.phi, player.sigma), values):
                     self.assertAlmostEqual(actual, expected, delta=1e-10)
-                players[i] = player
+
 
     def test_asynchronous_windows_and_reference_vector(self):
         a = b = c = State()
@@ -64,13 +62,13 @@ class RollingTests(unittest.TestCase):
         for weights in ((), (1, 1), (.5, -.5, 1), (.1,) * 10):
             self.assertRaises(ValueError, RollingGlickoTR, weights)
 
-    def test_doubles(self):
+    def test_legacy_doubles(self):
         a, b = self.model.match(State(), State(), 6, 2)
-        l, r = self.model.teams((a, State()), (State(), b), 7, 5, public=True)
+        l, r = self.model.legacy_teams((a, State()), (State(), b), 7, 5, public=True)
         self.assertEqual(l[0].recent[0].opponent_mu, (1500 + b.mu) / 2)
         self.assertEqual(r[1].recent[0].opponent_phi, (350 + a.phi) / 2)
         self.assertEqual([len(p.recent) for p in l + r], [2, 1, 1, 2])
-        reverse_r, reverse_l = self.model.teams((State(), b), (a, State()), 5, 7, public=True)
+        reverse_r, reverse_l = self.model.legacy_teams((State(), b), (a, State()), 5, 7, public=True)
         for original, reverse in zip(l + r, reverse_l + reverse_r):
             self.assertAlmostEqual(original.mu, reverse.mu, places=10)
             self.assertAlmostEqual(original.phi, reverse.phi, places=10)
@@ -96,3 +94,17 @@ class RollingTests(unittest.TestCase):
         anchors = [[900], [950, 990], [1010, 1090], [1110, 1190], [1210, 1290], [1310, 1400]]
         self.assertEqual(fit_knots(anchors), (900, 1000, 1100, 1200, 1300, 1400, 1600))
         self.assertRaises(ValueError, fit_knots, [[900]] * 6)
+
+    def test_anchor_overlap_at_display_precision(self):
+        bands = [[900], [950, 1000.2], [999.8, 1090], [1110, 1190],
+                 [1210, 1290], [1310, 1400]]
+        with self.assertRaises(ValueError):
+            fit_knots(bands)
+        self.assertEqual(fit_knots(bands, rounding_tolerance=1),
+                         (900, 1000, 1100, 1200, 1300, 1400, 1600))
+        # Rounding must keep both players inside their supplied bands.
+        bands[1] = [950, 1001]
+        with self.assertRaises(ValueError):
+            fit_knots(bands, rounding_tolerance=1)
+        with self.assertRaises(ValueError):
+            fit_knots(bands, rounding_tolerance=10)

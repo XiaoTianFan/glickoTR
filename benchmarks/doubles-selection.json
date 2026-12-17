@@ -1,0 +1,338 @@
+{
+  "tours_per_scenario": 56,
+  "matches_per_tour": 600,
+  "first_seed": 21000000,
+  "stride": 10000,
+  "fixed": {
+    "prediction": {
+      "constant": 0.2214517,
+      "slow": 0.2210182,
+      "fast": 0.2212384,
+      "higher": 0.2209231,
+      "complete": 0.2209981,
+      "complete_minus_constant": [
+        -0.0004537,
+        -0.000591,
+        -0.0003164
+      ],
+      "complete_minus_fast": [
+        -0.0002403,
+        -0.0003494,
+        -0.0001313
+      ],
+      "complete_minus_higher": [
+        7.5e-05,
+        -1.56e-05,
+        0.0001656
+      ],
+      "complete_minus_slow": [
+        -2.01e-05,
+        -0.0001015,
+        6.13e-05
+      ]
+    },
+    "skill": {
+      "constant": 135.2691856,
+      "slow": 135.8107416,
+      "fast": 134.5059864,
+      "higher": 136.2162563,
+      "complete": 135.1405898,
+      "complete_minus_constant": [
+        -0.1285957,
+        -0.3264266,
+        0.0692351
+      ],
+      "complete_minus_fast": [
+        0.6346035,
+        0.4726366,
+        0.7965703
+      ],
+      "complete_minus_higher": [
+        -1.0756665,
+        -1.2278418,
+        -0.9234911
+      ],
+      "complete_minus_slow": [
+        -0.6701518,
+        -0.7925359,
+        -0.5477677
+      ]
+    },
+    "movement": {
+      "constant": 11.6451433,
+      "slow": 12.6056968,
+      "fast": 10.9056674,
+      "higher": 13.2028905,
+      "complete": 11.7898899,
+      "complete_minus_constant": [
+        0.1447466,
+        0.0867046,
+        0.2027885
+      ],
+      "complete_minus_fast": [
+        0.8842225,
+        0.8673324,
+        0.9011126
+      ],
+      "complete_minus_higher": [
+        -1.4130006,
+        -1.4374674,
+        -1.3885338
+      ],
+      "complete_minus_slow": [
+        -0.8158069,
+        -0.8308786,
+        -0.8007353
+      ]
+    }
+  },
+  "clubs": {
+    "prediction": {
+      "constant": 0.2350003,
+      "slow": 0.2348675,
+      "fast": 0.2348767,
+      "higher": 0.2348544,
+      "complete": 0.2348668,
+      "complete_minus_constant": [
+        -0.0001336,
+        -0.0002053,
+        -6.18e-05
+      ],
+      "complete_minus_fast": [
+        -9.9e-06,
+        -2.8e-05,
+        8.2e-06
+      ],
+      "complete_minus_higher": [
+        1.23e-05,
+        -4.01e-05,
+        6.47e-05
+      ],
+      "complete_minus_slow": [
+        -7e-07,
+        -1.17e-05,
+        1.03e-05
+      ]
+    },
+    "skill": {
+      "constant": 105.4971946,
+      "slow": 105.894825,
+      "fast": 105.718713,
+      "higher": 106.2840015,
+      "complete": 105.8203364,
+      "complete_minus_constant": [
+        0.3231418,
+        0.0857914,
+        0.5604922
+      ],
+      "complete_minus_fast": [
+        0.1016233,
+        0.0490626,
+        0.1541841
+      ],
+      "complete_minus_higher": [
+        -0.4636651,
+        -0.6344653,
+        -0.2928649
+      ],
+      "complete_minus_slow": [
+        -0.0744886,
+        -0.1079567,
+        -0.0410206
+      ]
+    },
+    "movement": {
+      "constant": 13.8039256,
+      "slow": 14.4932924,
+      "fast": 14.3158846,
+      "higher": 14.9696712,
+      "complete": 14.4236899,
+      "complete_minus_constant": [
+        0.6197642,
+        0.5815238,
+        0.6580046
+      ],
+      "complete_minus_fast": [
+        0.1078053,
+        0.094207,
+        0.1214035
+      ],
+      "complete_minus_higher": [
+        -0.5459813,
+        -0.5799747,
+        -0.511988
+      ],
+      "complete_minus_slow": [
+        -0.0696025,
+        -0.0785049,
+        -0.0607001
+      ]
+    }
+  },
+  "imbalance": {
+    "prediction": {
+      "constant": 0.2317002,
+      "slow": 0.231558,
+      "fast": 0.2315602,
+      "higher": 0.2315305,
+      "complete": 0.2315587,
+      "complete_minus_constant": [
+        -0.0001414,
+        -0.000203,
+        -7.98e-05
+      ],
+      "complete_minus_fast": [
+        -1.4e-06,
+        -3.4e-06,
+        6e-07
+      ],
+      "complete_minus_higher": [
+        2.82e-05,
+        -1.29e-05,
+        6.93e-05
+      ],
+      "complete_minus_slow": [
+        7e-07,
+        -3e-07,
+        1.8e-06
+      ]
+    },
+    "skill": {
+      "constant": 81.7610055,
+      "slow": 81.847943,
+      "fast": 81.8466205,
+      "higher": 82.0956933,
+      "complete": 81.8473868,
+      "complete_minus_constant": [
+        0.0863813,
+        -0.1154182,
+        0.2881807
+      ],
+      "complete_minus_fast": [
+        0.0007662,
+        -0.007149,
+        0.0086814
+      ],
+      "complete_minus_higher": [
+        -0.2483065,
+        -0.3897406,
+        -0.1068725
+      ],
+      "complete_minus_slow": [
+        -0.0005563,
+        -0.0048509,
+        0.0037384
+      ]
+    },
+    "movement": {
+      "constant": 14.1022672,
+      "slow": 14.561808,
+      "fast": 14.5582943,
+      "higher": 14.9151053,
+      "complete": 14.5605444,
+      "complete_minus_constant": [
+        0.4582772,
+        0.4248503,
+        0.491704
+      ],
+      "complete_minus_fast": [
+        0.0022501,
+        0.0013212,
+        0.003179
+      ],
+      "complete_minus_higher": [
+        -0.3545609,
+        -0.3793086,
+        -0.3298132
+      ],
+      "complete_minus_slow": [
+        -0.0012636,
+        -0.0017852,
+        -0.0007421
+      ]
+    }
+  },
+  "additive": {
+    "prediction": {
+      "constant": 0.2327746,
+      "slow": 0.2326327,
+      "fast": 0.2326337,
+      "higher": 0.2326038,
+      "complete": 0.232633,
+      "complete_minus_constant": [
+        -0.0001415,
+        -0.0002089,
+        -7.41e-05
+      ],
+      "complete_minus_fast": [
+        -7e-07,
+        -3.3e-06,
+        1.9e-06
+      ],
+      "complete_minus_higher": [
+        2.92e-05,
+        -1.53e-05,
+        7.37e-05
+      ],
+      "complete_minus_slow": [
+        3e-07,
+        -1.1e-06,
+        1.7e-06
+      ]
+    },
+    "skill": {
+      "constant": 83.0059529,
+      "slow": 82.8094353,
+      "fast": 82.8066847,
+      "higher": 82.8597633,
+      "complete": 82.8083678,
+      "complete_minus_constant": [
+        -0.1975851,
+        -0.447489,
+        0.0523189
+      ],
+      "complete_minus_fast": [
+        0.0016831,
+        -0.0047694,
+        0.0081355
+      ],
+      "complete_minus_higher": [
+        -0.0513955,
+        -0.2161348,
+        0.1133438
+      ],
+      "complete_minus_slow": [
+        -0.0010675,
+        -0.0045854,
+        0.0024504
+      ]
+    },
+    "movement": {
+      "constant": 14.1908469,
+      "slow": 14.6492621,
+      "fast": 14.6459901,
+      "higher": 15.0023671,
+      "complete": 14.6480836,
+      "complete_minus_constant": [
+        0.4572367,
+        0.4182142,
+        0.4962591
+      ],
+      "complete_minus_fast": [
+        0.0020935,
+        0.0012999,
+        0.0028871
+      ],
+      "complete_minus_higher": [
+        -0.3542836,
+        -0.3835217,
+        -0.3250454
+      ],
+      "complete_minus_slow": [
+        -0.0011785,
+        -0.0016251,
+        -0.0007319
+      ]
+    }
+  }
+}

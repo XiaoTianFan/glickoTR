@@ -46,4 +46,46 @@ Ordering changes for steady, sparse and upset tours have paired intervals spanni
 
 An offline replay of the target ladder contained 480 confirmed matches. Excluding seven test matches left 473 for the descriptive comparison. Root mean squared rating movement across all updates fell from 45.95 to 38.64 points. Pre-match game-share error rose from 24.04% to 24.27%, about 0.22 percentage points. This supports using the change for stability. It provides no general claim of better forecasts.
 
-The synthetic experiments model singles. Doubles, retirement weights, side symmetry and replay are covered by deterministic tests. The historical sample comes from one community with repeated opponents and no independent skill labels. No player names, match logs or account IDs are included here. [reference.json](reference.json) contains only synthetic cases. Each case gives zero-based player indices, game totals, match options and the expected [μ, φ, σ] for the left side followed by the right side.
+The experiments above model singles. The separate doubles experiments below use the same rolling weights. Retirement weights, side symmetry and replay are covered by deterministic tests. The historical sample comes from one community with repeated opponents and no independent skill labels. No player names, match logs or account IDs are included here. [reference.json](reference.json) contains only synthetic cases. Each case gives zero-based player indices, game totals, match options and the expected [μ, φ, σ] for the left side followed by the right side.
+
+## Independent doubles ladder
+
+The doubles experiments test three different quantities. **Game-share error** is the root mean squared error (RMSE) of a team's prediction made before seeing a score. **Skill error** is the RMSE of all four individual ratings against their simulated skills after each update. **Movement** is the root mean square of all individual changes, including first matches. Small movement is useful only when the estimates also remain informative.
+
+```sh
+python3 doubles_simulation.py --develop --seeds 56 --jobs 3 > benchmarks/doubles-selection.json
+python3 doubles_simulation.py --seeds 256 --jobs 3 > benchmarks/doubles.json
+python3 reference.py
+```
+
+### Method
+
+Each synthetic season contains 40 players and 600 matches. True individual skills have mean 1500 and standard deviation 165. A team's underlying strength starts at the arithmetic mean, with an optional penalty of 9% of the partner gap and a fixed random partnership effect of standard deviation 48. The generator adds match noise of standard deviation 55, uses a logistic scale of 200, and plays to four or six games. Twenty percent of results carry the public-event weight. All candidates see the same scores, teams and dates within a season.
+
+- **Additive** uses random partners and pure average strength.
+- **Imbalance** uses random partners and the gap penalty.
+- **Clubs** draws two regular pairs 65% of the time and four random players otherwise. The generator includes both the gap penalty and partnership effects.
+- **Fixed** keeps identical partners throughout the season with the same underlying strength model as clubs.
+- **Mixed** draws a player from each half of the true skill distribution for each team, with changing partners, a gap penalty and partnership effects. The model has no access to those skill labels.
+
+The [development set](doubles-selection.json) uses seeds starting at 21,000,000 and covers the first four structures. We compared an initial gain of 0.65 held constant for pairs lacking alternative partners against gains decreasing as the pair plays together. We chose 0.8 with a decay scale of 12 and a floor of 0.4. For fixed partners, this reduced forecast error from 0.22145 to 0.22100. Starting at 0.9 improved forecasts slightly further but increased individual skill error and movement in that scenario. The moderate gain balances all three metrics.
+
+### Validation
+
+The [independent evaluation](doubles.json) starts at seed 70,000,000. It covers 256 new seasons for each of five scenarios, or **768,000 matches**. The baseline is the former individual-versus-average-opponents update. Its team forecast averages the two individual expectations on each side and reconciles the two directions. All entries start with fresh ratings in both arms, so the experiment isolates the doubles update from any singles history.
+
+Each cell below averages season-level RMSE. The interval is the mean paired difference in forecast RMSE ± 1.96 standard errors over independent seasons. Intervals are descriptive and unadjusted for multiple comparisons.
+
+| Scenario | Forecast, previous → new | Difference in forecast, 95% interval | Skill, previous → new | Movement, previous → new |
+| --- | ---: | ---: | ---: | ---: |
+| Additive | 0.24259 → 0.23358 | −0.00901 [−0.00942, −0.00861] | 102.20 → 82.97 | 19.28 → 14.63 |
+| Imbalance | 0.24253 → 0.23213 | −0.01040 [−0.01084, −0.00996] | 105.51 → 83.69 | 19.44 → 14.69 |
+| Clubs | 0.23905 → 0.23573 | −0.00331 [−0.00361, −0.00302] | 119.87 → 106.29 | 19.37 → 14.64 |
+| Fixed | 0.22330 → 0.22287 | −0.00042 [−0.00057, −0.00027] | 136.18 → 134.98 | 18.50 → 11.72 |
+| Mixed | 0.25113 → 0.24991 | −0.00122 [−0.00153, −0.00091] | 148.12 → 149.41 | 18.76 → 14.64 |
+
+### Limits
+
+Team forecasts and movement improved against the previous model under all five generators. Individual skill error increased by 1.29 points in the mixed scenario (paired 95% interval 0.81 to 1.76). This matters when interpreting an individual leaderboard. If every pair combines a higher- and a lower-rated player, shifting all high skills up and all low skills down can leave every team matchup nearly unchanged. With exclusively fixed pairs the contribution of either person is even harder to identify. Playing in different combinations provides more evidence.
+
+The JSON also compares the complete model with a shared mean forecast and with the gap penalty alone. The simple mean performs slightly better when skills really are additive. The partnership term helps in the mixed scenario, has no effect on exclusive pairs, and does not consistently improve other forecasts. This is simulated evidence. Future evaluation should track real pre-match errors, partner diversity and early rating stability, then refit only on separate training data. These experiments cannot validate the doubles NTRP display scale.
