@@ -22,6 +22,8 @@ __version__ = '0.3.0'
 
 # Constants for match status
 COMPLETED = 'completed'
+TIE = 'tie'
+DNF = 'dnf'
 RETIRED = 'retired'
 WALKOVER = 'walkover'
 
@@ -105,13 +107,13 @@ class Glicko2(object):
 
     def _calculate_match_weight(self, status, player_games, opponent_games):
         """Determines the weight of a match based on its status and completeness.
-        - Completed matches have full weight (1.0).
+        - Completed matches, ties and unfinished results have full weight (1.0).
         - Walkovers have zero weight (0.0).
         - Retirements have partial weight, increasing with games played, capped.
         """
         if status == WALKOVER:
             return 0.0
-        elif status == COMPLETED:
+        elif status in (COMPLETED, TIE, DNF):
             return 1.0
         elif status == RETIRED:
             total_games = player_games + opponent_games
@@ -205,7 +207,7 @@ class Glicko2(object):
                            (player_games_won, opponent_games_won, opponent_rating, match_status)
                            Where opponent_rating is the opponent's Rating object at the
                            start of the period, and match_status is one of
-                           COMPLETED, RETIRED, or WALKOVER.
+                           COMPLETED, TIE, DNF, RETIRED, or WALKOVER.
 
         Returns:
             Rating: The player's new Rating object for the next period.
@@ -291,7 +293,7 @@ class Glicko2(object):
             rating2 (Rating): Player 2's rating before the match.
             games1 (int): Games won by Player 1.
             games2 (int): Games won by Player 2.
-            status (str): Match status (COMPLETED, RETIRED, WALKOVER).
+            status (str): Match status (COMPLETED, TIE, DNF, RETIRED, WALKOVER).
 
         Returns:
             tuple(Rating, Rating): The updated ratings for (Player 1, Player 2).
@@ -358,8 +360,10 @@ def weight_for(games_a, games_b, *, status=COMPLETED, tiebreak=False, public=Fal
         raise ValueError("Games must be nonnegative integers")
     if status == WALKOVER:
         return 0.0
-    if status not in (COMPLETED, RETIRED):
+    if status not in (COMPLETED, TIE, DNF, RETIRED):
         raise ValueError("Unknown match status")
+    if tiebreak and status in (TIE, DNF):
+        raise ValueError("Neutral sets require game scores")
     if games_a + games_b == 0:
         raise ValueError("A scored match needs at least one game")
     base = 0.6 if tiebreak else (

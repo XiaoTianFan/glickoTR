@@ -28,6 +28,10 @@ def generate():
         ([4, 3], [0, 5], [3, 4], {}),
         ([2, 1], [0, 5], [10, 8], {'tiebreak': True}),
         ([0], [2], [6, 0], {}),
+        ([0], [1], [3, 3], {'status': 'tie'}),
+        ([0, 1], [2, 5], [3, 2], {'status': 'dnf', 'public': True}),
+        ([1], [2], [2, 2], {'status': 'dnf'}),
+        ([0, 5], [3, 4], [5, 5], {'status': 'tie'}),
     ]
     records = [dict(sequence=i, date='2026-04-11', left=a, right=b, games=g, options=o)
                for i, (a, b, g, o) in enumerate(games)]

@@ -4,7 +4,7 @@ import random
 import unittest
 from pathlib import Path
 
-from glickoTR import replay, RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
+from glickoTR import TIE, DNF, replay, RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
 from ntrp import estimate, fit_knots, KNOTS, LEVELS
 
 
@@ -22,6 +22,21 @@ class RollingTests(unittest.TestCase):
         self.assertEqual(second.recent[0].opponent_mu, 1500)
         self.assertEqual(a, State())
         self.assertEqual((first, second), self.model.match(a, b, 6, 0))
+
+    def test_winnerless_games(self):
+        a, b = State(mu=1700), State(mu=1300)
+        x, y = self.model.match(a, b, 3, 3, status=TIE)
+        self.assertEqual((x.recent[0].fraction, y.recent[0].fraction), (.5, .5))
+        self.assertLess(x.mu, a.mu)
+        self.assertGreater(y.mu, b.mu)
+        self.assertEqual((x, y), self.model.match(a, b, 3, 3, status=DNF))
+        result = self.model.match(a, b, 3, 2, status=DNF, public=True)
+        self.assertEqual(result[0].recent[0].fraction, .6)
+        self.assertEqual(result[0].recent[0].weight, 1.5)
+        with self.assertRaises(ValueError):
+            weight_for(0, 0, status=TIE)
+        with self.assertRaises(ValueError):
+            weight_for(7, 7, status=DNF, tiebreak=True)
 
     def test_shared_sql_vectors(self):
         vectors = Path(__file__).parent / 'benchmarks' / 'reference.json'

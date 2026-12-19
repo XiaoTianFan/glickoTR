@@ -29,6 +29,12 @@ ad, bd, cd, dd = [DoublesState(key) for key in 'ABCD']
 
 Save **all** returned states in the same transaction. Preview a match by discarding those return values. Keep each player's singles state, doubles state and partnership data separate. Version 0.3 rejects singles states passed to doubles. The old four-player calculation is available explicitly as `legacy_teams` for comparison.
 
+## Tied and unfinished results
+
+Use `status=TIE` for a timed tie or `status=DNF` for an unfinished fixed-game match. Both use the ordinary game-share weight (1, or 1.5 in a public event). A 3–3 score contributes 50% to each side. An interrupted 3–2 contributes 60% and 40%. The rating change depends on the forecast and previous observations. A 50% share can lower a favorite's rating.
+
+For a best-of-three or best-of-five match, add the games from every recorded set. Tied and unfinished sets give neither side a set win. If a player reaches the required set wins, use `COMPLETED`. Otherwise record the match as tied or unfinished and leave both win/loss counters unchanged. A knockout advancement choice belongs to the draw and creates no rating observation. A walkover without play uses `WALKOVER`.
+
 ## Chronological replay
 
 Sort confirmed matches by local court date, then immutable confirmation sequence. A late entry gets the last position on its date. A correction retains its sequence, even when its date changes. Pass the original singles starting states as the optional `seeds` mapping. Doubles always starts with a fresh state per ID.
