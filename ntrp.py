@@ -3,9 +3,10 @@ Only a new account's explicit self-assessment supplies an initial mean.
 """
 import math
 from functools import lru_cache
+from statistics import median
 
-KNOTS = (1287, 1455, 1568, 1646, 1720, 1815, 2005)
-LEVELS = (2.5, 3., 3.5, 4., 4.5, 5., 6.)
+KNOTS = (1019, 1236, 1453, 1566, 1645, 1719, 1815, 1911, 2007, 2103, 2199)
+LEVELS = tuple(i / 2 for i in range(4, 15))
 
 
 def fit_knots(bands, *, rounding_tolerance=0., smoothing=1.):
@@ -13,8 +14,9 @@ def fit_knots(bands, *, rounding_tolerance=0., smoothing=1.):
 
     Minimize squared distance to gap centers + smoothing times the sum of
     squared second differences. Project each coordinate into its admissible
-    interval. The first and last empirical endpoints are fixed. 6+ is a
-    separate ceiling check, never a target for stretching the high tail.
+    interval. Center the 2.5 group on its median and check it to the
+    nearest half level. The other five bands span 2.5–3.0 through
+    4.5–5.0. A 6+ reference gives only a lower bound on skill.
     """
     if len(bands) != 6 or not all(bands):
         raise ValueError("Expected six nonempty calibration groups")
@@ -25,6 +27,8 @@ def fit_knots(bands, *, rounding_tolerance=0., smoothing=1.):
     if any(max(a) - min(b) >= rounding_tolerance for a, b in zip(bands, bands[1:])):
         raise ValueError("Overlapping calibration bands")
     gaps = [(max(a), min(b)) for a, b in zip(bands[1:], bands[2:])]
+    # Fit the interior gaps against the outer observed edges as in 0.4.
+    # Widening the tails should not pull the middle estimates apart.
     targets = [math.ceil(max(bands[0])), *((a+b)/2 for a, b in gaps),
                math.ceil(max(bands[-1]))]
     x = targets.copy()
@@ -47,12 +51,17 @@ def fit_knots(bands, *, rounding_tolerance=0., smoothing=1.):
     for i, (lo, hi) in enumerate(gaps, 1):
         if math.ceil(lo) <= math.floor(hi):
             edges[i] = min(math.floor(hi), max(math.ceil(lo), edges[i]))
-    edges.append(edges[-1] + 2 * (edges[-1] - edges[-2]))
+    # The old lower plateau covered every 2.5 reference. Move that knot
+    # to the group's center now that players can also rate below 2.5.
+    edges[0] = round(median(bands[0]))
+    # Extend the two observed edge spacings before solving the derivatives.
+    step = edges[-1] - edges[-2]
+    edges = [2*edges[0]-edges[1], *edges, *(edges[-1]+i*step for i in range(1,5))]
     if any(a >= b for a, b in zip(edges, edges[1:])):
         raise ValueError("Insufficient separation between anchors")
     for i, band in enumerate(bands):
-        lo = LEVELS[max(i - 1, 0)]
-        if any(not lo <= round(estimate(v, edges), 2) <= LEVELS[i] for v in band):
+        lo, hi = (LEVELS[i], LEVELS[i+1]) if i else (2.25, 2.75)
+        if any(not lo <= round(estimate(v, edges), 2) <= hi for v in band):
             raise ValueError("Calibration failed at display precision")
     return tuple(edges)
 
@@ -65,9 +74,16 @@ def spline(knots=KNOTS):
     the two derivatives to [0, 1.5 * secant] makes all three quadratic
     Bernstein coefficients of each segment's derivative nonnegative.
     """
-    if len(knots) != len(LEVELS) or any(a >= b for a,b in zip(knots,knots[1:])):
-        raise ValueError("Expected strictly increasing boundaries")
-    grid = (*knots[:-1], (knots[-1]+knots[-2])/2, knots[-1])
+    if any(not math.isfinite(x) for x in knots) or any(a >= b for a,b in zip(knots,knots[1:])):
+        raise ValueError("Expected strictly increasing finite boundaries")
+    if len(knots) == len(LEVELS):
+        grid, start = knots, LEVELS[0]
+    elif len(knots) == 7:
+        # Reproduce a saved 0.4 calibration, including the 5.5 midpoint.
+        grid = (*knots[:-1], (knots[-1]+knots[-2])/2, knots[-1])
+        start = 2.5
+    else:
+        raise ValueError("Expected eleven half levels or a legacy seven-knot fit")
     h = [b-a for a,b in zip(grid,grid[1:])]
     secant = [.5/w for w in h]
     slopes = [0.] * len(grid)
@@ -82,7 +98,7 @@ def spline(knots=KNOTS):
             slopes[i] = d
         if diff < 1e-15:
             break
-    return tuple((x, 2.5+i*.5, slopes[i]) for i,x in enumerate(grid))
+    return tuple((x, start+i*.5, slopes[i]) for i,x in enumerate(grid))
 
 
 def estimate(mu, knots=KNOTS):
@@ -91,18 +107,18 @@ def estimate(mu, knots=KNOTS):
         raise ValueError("Non-finite rating")
     curve = spline(tuple(knots))
     if mu <= curve[0][0]:
-        return 2.5
+        return curve[0][1]
     for (lo, level, a), (hi, _, b) in zip(curve,curve[1:]):
         if mu <= hi:
             h = hi-lo
             t = (mu-lo)/h
             return level + .5*t*t*(3-2*t) + h*t*(1-t)*((1-t)*a-t*b)
-    return 6.
+    return curve[-1][1]
 
 
 def initial_rating(level):
-    """Inverse at one of the eight supported self-assessment levels."""
+    """Inverse at one of the eleven supported self-assessment levels."""
     for x, y, _ in spline():
         if level == y:
             return round(x)
-    raise ValueError("Select a half level from 2.5 to 6.0")
+    raise ValueError("Select a half level from 2.0 to 7.0")

@@ -5,7 +5,7 @@ import unittest
 
 from glickoTR import (DEFAULT, State, DoublesState, DoublesGlickoTR, RollingGlickoTR,
                       _age, _decay, expected_fraction, volume, weight_for, replay)
-from ntrp import estimate, initial_rating, spline
+from ntrp import estimate, fit_knots, initial_rating, spline
 
 DAY = date(2024, 2, 29)
 
@@ -58,9 +58,25 @@ class SeasonTests(unittest.TestCase):
         self.assertEqual(series[-1],list(replay([team,other],doubles_seeds=seed))[-1])
         self.assertEqual(series[-1][2][0].recent[1][1],DAY)
 
+    def test_expanded_tails_and_legacy_calibration(self):
+        bands = [[870, 890, 900], [950, 990], [1010, 1090],
+                 [1110, 1190], [1210, 1290], [1310, 1400]]
+        self.assertEqual(fit_knots(bands), (780, 890, *range(1000, 1801, 100)))
+        self.assertRaises(ValueError, fit_knots, [[830, 890, 900], *bands[1:]])
+        legacy = (1287, 1455, 1568, 1646, 1720, 1815, 2005)
+        self.assertEqual(estimate(1000, legacy), 2.5)
+        self.assertEqual(estimate(2200, legacy), 6.)
+        self.assertEqual(estimate(1910, legacy), 5.5)
+        self.assertLess(estimate(1150), 2.5)
+        self.assertGreater(estimate(2050), 6.)
+        for level in (1.5, 7.5, float('nan')):
+            self.assertRaises(ValueError, initial_rating, level)
+        self.assertRaises(ValueError, spline, (1, 2))
+        self.assertRaises(ValueError, spline, (*legacy[:-1], float('inf')))
+
     def test_spline(self):
-        self.assertEqual([initial_rating(i/2) for i in range(5,13)],
-                         [1287,1455,1568,1646,1720,1815,1910,2005])
+        self.assertEqual([initial_rating(i/2) for i in range(4,15)],
+                         [1019,1236,1453,1566,1645,1719,1815,1911,2007,2103,2199])
         for x,y,d in spline():
             self.assertEqual(estimate(x), y)
             self.assertAlmostEqual((estimate(x+.001)-estimate(x-.001))/.002,d,places=6)
@@ -71,5 +87,5 @@ class SeasonTests(unittest.TestCase):
             for v in (0,1,max(0,min(1,t))):
                 derivative = a*(1-v)**2 + 2*c*v*(1-v)+b*v**2
                 self.assertGreaterEqual(derivative,0)
-                self.assertLess(derivative,.00721)
+                self.assertLess(derivative,.00712)
         self.assertRaises(ValueError,initial_rating,3.01)
