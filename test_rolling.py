@@ -4,7 +4,7 @@ import random
 import unittest
 from pathlib import Path
 
-from glickoTR import TIE, DNF, replay, RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
+from glickoTR import V3, TIE, DNF, replay, RETIRED, WALKOVER, Observation, RollingGlickoTR, State, KERNEL, weight_for
 from ntrp import estimate, fit_knots, KNOTS, LEVELS
 
 
@@ -32,7 +32,7 @@ class RollingTests(unittest.TestCase):
         self.assertEqual((x, y), self.model.match(a, b, 3, 3, status=DNF))
         result = self.model.match(a, b, 3, 2, status=DNF, public=True)
         self.assertEqual(result[0].recent[0].fraction, .6)
-        self.assertEqual(result[0].recent[0].weight, 1.5)
+        self.assertAlmostEqual(result[0].recent[0].weight, 1.5 * math.sqrt(5 / 9))
         with self.assertRaises(ValueError):
             weight_for(0, 0, status=TIE)
         with self.assertRaises(ValueError):
@@ -62,12 +62,12 @@ class RollingTests(unittest.TestCase):
         self.assertEqual(cnew.recent[0].opponent_mu, a.mu)
         self.assertEqual(anew.recent[0].opponent_mu, c.mu)
         self.assertAlmostEqual(sum(KERNEL), 1)
-        baseline = RollingGlickoTR((1.,))
+        baseline = RollingGlickoTR((1.,), policy=V3)
         self.assertAlmostEqual(baseline.match(State(), State(), 5, 7)[0].mu, 1472.94818474, places=5)
 
     def test_weights_and_walkovers(self):
         self.assertAlmostEqual(weight_for(7, 5, tiebreak=True, public=True), .9)
-        self.assertEqual(weight_for(12, 5, public=True), 1.5)
+        self.assertAlmostEqual(weight_for(12, 5, public=True), 1.5 * math.sqrt(17/9))
         self.assertEqual(weight_for(5, 4, status=RETIRED), .4)
         a, b = self.model.match(State(), State(), 4, 3)
         self.assertEqual(self.model.match(a, b, 0, 0, status=WALKOVER), (a, b))

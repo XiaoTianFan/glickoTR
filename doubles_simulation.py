@@ -6,14 +6,14 @@ from multiprocessing import Pool
 import random
 from statistics import mean, stdev
 
-from glickoTR import (DoublesGlickoTR, DoublesState, RollingGlickoTR, State,
+from glickoTR import (V3, DoublesGlickoTR, DoublesState, RollingGlickoTR, State,
                       expected_fraction)
 
 
 class Trial(DoublesGlickoTR):
     """Alternate gains for the separate development sample."""
     def __init__(self, initial, decay=None):
-        super().__init__()
+        super().__init__(policy=V3)
         self.initial = initial
         self.decay = decay
 
@@ -37,12 +37,12 @@ def tour(work):
         'slow': Trial(.8, 24),
         'fast': Trial(.8, 6),
         'higher': Trial(.9, 12),
-        'complete': DoublesGlickoTR(),
+        'complete': DoublesGlickoTR(policy=V3),
     } if develop else {
-        'legacy': RollingGlickoTR(),
-        'mean': DoublesGlickoTR(imbalance=0, synergy=False),
-        'gap': DoublesGlickoTR(synergy=False),
-        'complete': DoublesGlickoTR(),
+        'legacy': RollingGlickoTR(policy=V3),
+        'mean': DoublesGlickoTR(policy=V3, imbalance=0, synergy=False),
+        'gap': DoublesGlickoTR(policy=V3, synergy=False),
+        'complete': DoublesGlickoTR(policy=V3),
     }
     table = {k: [State() if k == 'legacy' else DoublesState(i)
                  for i in range(n)] for k in models}
@@ -56,7 +56,7 @@ def tour(work):
     def old_prediction(a, b):
         def one_way(x, y):
             opp = State(mean(p.mu for p in y), mean(p.phi for p in y))
-            return mean(expected_fraction(p, opp) for p in x)
+            return mean(expected_fraction(p, opp, policy=V3) for p in x)
         return (one_way(a, b) + 1 - one_way(b, a)) / 2
 
     for _ in range(count):
