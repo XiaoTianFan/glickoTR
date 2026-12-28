@@ -132,13 +132,17 @@ With no earlier allocations, deviations of 150 and volatility 0.06, an 1800/1200
 
 ## Estimated NTRP
 
-Use `ntrp.estimate(mu)` with the unrounded mean, displaying two decimals after the first result. The frozen constrained cubic Hermite spline has continuous first derivatives, zero endpoint slopes and monotone segments. The analytic peak slope is under 0.00721 per rating point. The previous peak was 0.0125.
+Version 0.4.1 extends the local estimate to 2.00–7.00. Use `ntrp.estimate(mu)` with the unrounded rating and display two decimals after the first result. The match update equations are unchanged.
 
-| GlickoTR | ≤1287 | 1455 | 1568 | 1646 | 1720 | 1815 | 1910 | ≥2005 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Estimate | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 5.50 | 6.00 |
+| GlickoTR | ≤1019 | 1236 | 1453 | 1566 | 1645 | 1719 | 1815 | 1911 | 2007 | 2103 | ≥2199 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Estimate | 2.00 | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 5.50 | 6.00 | 6.50 | 7.00 |
 
-The 25 local singles references all fall within their supplied bands at display precision after replay. `fit_knots` smooths interior gap centers subject to band bounds, penalizing squared second differences. The first and last empirical groups set 2.50 and 5.00. Extend the last half-step spacing twice for the high tail and check the 6+ anchor separately. `spline` minimizes integrated squared curvature under monotonicity constraints. `initial_rating` returns the inverse at the eight signup levels only. Preserve existing initial means when replaying.
+The calibration uses the same 25 local singles references after chronological replay. `fit_knots` smooths gaps between adjacent bands from 3.0 through 4.5, penalizing squared second differences relative to the observed outer edges. With the old floor removed, the 2.5 knot is centered at the median of that group and checked to the nearest half level. The remaining five reference bands are checked to two decimals.
+
+The 2.0 knot extends the 2.5–3.0 spacing downward. The four knots above 5.0 extend the 4.5–5.0 spacing upward. A single 6+ reference only checks the lower bound. The tails are extrapolations with little evidence.
+
+`spline` minimizes integrated squared curvature subject to monotonicity constraints. The derivative is continuous, vanishes at both plateaus and peaks below 0.00712 per rating point. `initial_rating` inverts the eleven signup levels. Keep existing initial means when updating calibration. Explicit seven-knot inputs from 0.4.0 retain their original 2.50–6.00 scale.
 
 These are community estimates with in-sample calibration. Two decimals express display precision. Doubles shares the same scale pending independent anchors. The display never enters a match update or breaks ranking ties.
 

@@ -103,11 +103,12 @@ class RollingTests(unittest.TestCase):
 
     def test_scale(self):
         self.assertEqual([estimate(x) for x in KNOTS], list(LEVELS))
-        self.assertEqual(estimate(5000), 6.)
+        self.assertEqual(estimate(5000), 7.)
+        self.assertEqual(estimate(0), 2.)
         seq = [estimate(i) for i in range(5001)]
         self.assertEqual(seq, sorted(seq))
         anchors = [[900], [950, 990], [1010, 1090], [1110, 1190], [1210, 1290], [1310, 1400]]
-        self.assertEqual(fit_knots(anchors), (900, 1000, 1100, 1200, 1300, 1400, 1600))
+        self.assertEqual(fit_knots(anchors), tuple(range(800, 1801, 100)))
         self.assertRaises(ValueError, fit_knots, [[900]] * 6)
 
     def test_anchor_overlap_at_display_precision(self):
@@ -116,7 +117,7 @@ class RollingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit_knots(bands)
         self.assertEqual(fit_knots(bands, rounding_tolerance=1),
-                         (900, 1000, 1100, 1200, 1300, 1400, 1600))
+                         tuple(range(800, 1801, 100)))
         # Rounding must keep both players inside their supplied bands.
         bands[1] = [950, 1001]
         with self.assertRaises(ValueError):
