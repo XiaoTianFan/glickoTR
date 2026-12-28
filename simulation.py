@@ -10,7 +10,7 @@ from math import exp, sqrt
 from random import Random
 from statistics import mean, stdev
 
-from glickoTR import KERNEL, Observation, RollingGlickoTR, State, expected_fraction
+from glickoTR import V3, KERNEL, Observation, RollingGlickoTR, State, expected_fraction
 
 CANDIDATES = {
     'legacy': (1.,),
@@ -58,7 +58,7 @@ def tour(rng, scenario, players, matches):
 
 
 def evaluate(series, players, kernel):
-    model = RollingGlickoTR(kernel)
+    model = RollingGlickoTR(kernel, policy=V3)
     states = [State()] * players
     counts = [0] * players
     latest_skill = {}
@@ -66,7 +66,7 @@ def evaluate(series, players, kernel):
     nc = nm = 0
     for a, b, share, weight, sa, sb in series:
         left, right = states[a], states[b]
-        prediction = (expected_fraction(left, right) + 1 - expected_fraction(right, left)) / 2
+        prediction = (expected_fraction(left, right, policy=V3) + 1 - expected_fraction(right, left, policy=V3)) / 2
         forecast2 += (prediction - share)**2
         for p, player, opp, fraction, skill in (
             (a, left, right, share, sa), (b, right, left, 1 - share, sb)

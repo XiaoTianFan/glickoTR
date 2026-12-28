@@ -13,12 +13,14 @@
     :copyright: (c) 2012 by Heungsub Lee
     :license: BSD, see LICENSE for more details.
 """
+from __future__ import annotations
+
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Hashable, Tuple
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
 # Constants for match status
 COMPLETED = 'completed'
@@ -339,11 +341,62 @@ KERNEL = (0.75, 0.15, 0.06, 0.03, 0.01)
 
 
 @dataclass(frozen=True)
+class Policy:
+    """Frozen at the start of a replay. Time is measured in court days."""
+    epsilon: float = .001
+    half_life: float = 120.
+    annual_rd: float = 90.
+    power: float = .5
+    set_bonus: float = .12
+
+    def __post_init__(self):
+        if not (0 < self.epsilon < .5 and self.half_life > 0
+                and 0 <= self.annual_rd <= 350 and 0 <= self.power <= 1
+                and 0 <= self.set_bonus <= 1):
+            raise ValueError("Invalid policy")
+
+
+DEFAULT = Policy()
+V3 = Policy(.1, math.inf, 0, 0, 0)
+
+
+def _days(played_on, previous):
+    if played_on is None or previous is None:
+        return 0
+    days = (played_on - previous).days
+    if days < 0:
+        raise ValueError("Replay in chronological order")
+    return days
+
+
+def _age(player, played_on, policy):
+    if played_on is None and player.last_played is not None:
+        raise ValueError("A dated history requires a court date")
+    days = max(0, _days(played_on, player.last_played) - 14)
+    if not days or not policy.annual_rd or player.phi >= 350:
+        return player
+    variance = player.phi**2 + policy.annual_rd**2 * days / 365.25
+    return replace(player, phi=min(350., math.sqrt(variance)))
+
+
+def _decay(played_on, previous, policy):
+    return 2. ** (-_days(played_on, previous) / policy.half_life)
+
+
+def volume(games, sets=1, policy=DEFAULT):
+    """Use actual games and nonempty sets, never scheduled best-of length."""
+    if type(sets) is not int or not 1 <= sets <= games:
+        raise ValueError("Invalid number of played sets")
+    return min(2., (games / 9.)**policy.power * (1 + policy.set_bonus * (1 - 1 / min(5, sets))))
+
+
+@dataclass(frozen=True)
 class Observation:
     opponent_mu: float
     opponent_phi: float
     fraction: float
     weight: float
+    played_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -352,9 +405,11 @@ class State:
     phi: float = 350.0
     sigma: float = 0.06
     recent: Tuple[Observation, ...] = ()  # most recent first
+    last_played: date | None = None
 
 
-def weight_for(games_a, games_b, *, status=COMPLETED, tiebreak=False, public=False):
+def weight_for(games_a, games_b, *, status=COMPLETED, tiebreak=False, public=False,
+               sets=1, policy=DEFAULT):
     """Standard sets use games. A standalone points-only contest has its own weight."""
     if any(type(g) is not int or g < 0 for g in (games_a, games_b)):
         raise ValueError("Games must be nonnegative integers")
@@ -367,7 +422,8 @@ def weight_for(games_a, games_b, *, status=COMPLETED, tiebreak=False, public=Fal
     if games_a + games_b == 0:
         raise ValueError("A scored match needs at least one game")
     base = 0.6 if tiebreak else (
-        0.8 * min(1.0, (games_a + games_b) / 18.0) if status == RETIRED else 1.0
+        0.8 * min(1.0, (games_a + games_b) / 18.0) if status == RETIRED else
+        volume(games_a + games_b, sets, policy)
     )
     return base * (1.5 if public else 1.0)
 
@@ -376,12 +432,13 @@ def impact(phi):
     return 1.0 / math.sqrt(1.0 + 3.0 * (phi / SCALE) ** 2 / math.pi**2)
 
 
-def _expected(g, gap):
-    return max(0.1, min(0.9, 1.0 / (1.0 + math.exp(-g * gap / SCALE))))
+def _expected(g, gap, policy=DEFAULT):
+    return max(policy.epsilon, min(1 - policy.epsilon, 1.0 / (1.0 + math.exp(-g * gap / SCALE))))
 
 
-def expected_fraction(player, opponent):
-    return _expected(impact(opponent.phi), player.mu - opponent.mu)
+def expected_fraction(player, opponent, *, played_on=None, policy=DEFAULT):
+    opp = _age(opponent, played_on, policy)
+    return _expected(impact(opp.phi), player.mu - opp.mu, policy)
 
 
 def _volatility(phi2, sigma, diff, variance):
@@ -407,7 +464,8 @@ class RollingGlickoTR:
     therefore contribute at most its base weight over the player's career.
     """
 
-    def __init__(self, kernel=KERNEL):
+    def __init__(self, kernel=KERNEL, *, policy=DEFAULT):
+        self.policy = policy
         self.kernel = tuple(kernel)
         if (not 1 <= len(self.kernel) <= 5
                 or not all(math.isfinite(k) and k > 0 for k in self.kernel)
@@ -419,15 +477,17 @@ class RollingGlickoTR:
             return player
         if not (0 <= player.mu <= 5000 and 0 < player.phi <= 5000 and 0 < player.sigma <= 1):
             raise ValueError("Invalid player state")
+        played_on = observation.played_on
+        player = _age(player, played_on, self.policy)
         window = (observation,) + player.recent[:len(self.kernel) - 1]
         diff = info = mass = 0.0
         for k, obs in zip(self.kernel, window):
             if not (0 <= obs.opponent_mu <= 5000 and 0 < obs.opponent_phi <= 5000
-                    and 0 < obs.weight <= 1.5 and 0 <= obs.fraction <= 1):
+                    and 0 < obs.weight <= 3.0 and 0 <= obs.fraction <= 1):
                 raise ValueError("Invalid observation")
             g = impact(obs.opponent_phi)
-            expected = _expected(g, player.mu - obs.opponent_mu)
-            weight = k * obs.weight
+            expected = _expected(g, player.mu - obs.opponent_mu, self.policy)
+            weight = k * obs.weight * _decay(played_on, obs.played_on, self.policy)
             diff += weight * g * (obs.fraction - expected)
             info += weight * g * g * expected * (1 - expected)
             mass += weight
@@ -435,7 +495,7 @@ class RollingGlickoTR:
         sigma = _volatility(phi2, player.sigma, diff, min(1e6, mass / info))
         posterior = 1 / (1 / (phi2 + sigma**2) + info)
         mu = max(0.0, min(5000.0, player.mu + SCALE * posterior * diff))
-        return State(mu, SCALE * math.sqrt(posterior), sigma, window[:len(self.kernel) - 1])
+        return State(mu, SCALE * math.sqrt(posterior), sigma, window[:len(self.kernel) - 1], played_on)
 
     def match(self, a, b, games_a, games_b, **options):
         """Return two new states, always using both original pre-match ratings."""
@@ -445,17 +505,17 @@ class RollingGlickoTR:
     def teams(self, left, right, games_a, games_b, **options):
         """Singles use State, doubles require four independent DoublesStates."""
         if len(left) == len(right) == 2:
-            return DoublesGlickoTR(self.kernel).teams(left, right, games_a, games_b, **options)
+            return DoublesGlickoTR(self.kernel, policy=self.policy).teams(left, right, games_a, games_b, **options)
         if len(left) != 1 or len(right) != 1 or not all(
                 isinstance(p, State) for p in (*left, *right)):
             raise ValueError("Use singles states for singles and doubles states for doubles")
         return self.legacy_teams(left, right, games_a, games_b, **options)
 
-    def legacy_teams(self, left, right, games_a, games_b, **options):
+    def legacy_teams(self, left, right, games_a, games_b, *, played_on=None, **options):
         """v0.2 opponent averaging, retained for reproducible comparisons."""
         if len(left) != len(right) or len(left) not in (1, 2):
             raise ValueError("Expected two sides of one or two players")
-        weight = weight_for(games_a, games_b, **options)
+        weight = weight_for(games_a, games_b, policy=self.policy, **options)
         if weight == 0:
             return tuple(left), tuple(right)
         fraction = games_a / (games_a + games_b)
@@ -463,8 +523,8 @@ class RollingGlickoTR:
         def side(players, opponents, share):
             obs = Observation(
                 sum(p.mu for p in opponents) / len(opponents),
-                sum(p.phi for p in opponents) / len(opponents),
-                share, weight,
+                sum(_age(p, played_on, self.policy).phi for p in opponents) / len(opponents),
+                share, weight, played_on,
             )
             return tuple(self.update(p, obs) for p in players)
 
@@ -491,8 +551,9 @@ class DoublesState:
     mu: float = 1500.
     phi: float = 350.
     sigma: float = .06
-    recent: Tuple[float, ...] = ()  # frozen allocations, newest first
+    recent: Tuple[Tuple[float, date | None], ...] = ()  # (allocation, court date)
     partners: Tuple[Tuple[Hashable, Partnership], ...] = ()
+    last_played: date | None = None
 
     def partnership(self, partner):
         return dict(self.partners).get(partner.player, Partnership())
@@ -505,7 +566,8 @@ class DoublesGlickoTR:
     all four pre-match states together. Never initialize from singles results.
     """
 
-    def __init__(self, kernel=KERNEL, imbalance=.06, synergy=True):
+    def __init__(self, kernel=KERNEL, imbalance=.06, synergy=True, *, policy=DEFAULT):
+        self.policy = policy
         self.kernel = RollingGlickoTR(kernel).kernel
         if not 0 <= imbalance <= .5:
             raise ValueError("Invalid imbalance penalty")
@@ -528,10 +590,13 @@ class DoublesGlickoTR:
                    for p in players) or len({p.player for p in players}) != 4:
             raise ValueError("Doubles requires four distinct doubles states")
         g = impact(math.sqrt(sum(p.phi**2 for p in players) / 4))
-        return g, _expected(g, self.strength(*left) - self.strength(*right))
+        return g, _expected(g, self.strength(*left) - self.strength(*right), self.policy)
 
-    def expected_fraction(self, left, right):
-        return self._forecast(left, right)[1]
+    def _dated(self, left, right, played_on):
+        return tuple(tuple(_age(p, played_on, self.policy) for p in side) for side in (left, right))
+
+    def expected_fraction(self, left, right, *, played_on=None):
+        return self._forecast(*self._dated(left, right, played_on))[1]
 
     @staticmethod
     def _gain(appearances, diverse):
@@ -539,11 +604,12 @@ class DoublesGlickoTR:
         # individual. Resume the full gain when both have other partners.
         return .8 if diverse else max(.4, .8 / math.sqrt(1 + appearances / 12))
 
-    def teams(self, left, right, games_a, games_b, **options):
-        g, expected = self._forecast(left, right)
-        weight = weight_for(games_a, games_b, **options)
+    def teams(self, left, right, games_a, games_b, *, played_on=None, **options):
+        weight = weight_for(games_a, games_b, policy=self.policy, **options)
         if weight == 0:
             return tuple(left), tuple(right)
+        left, right = self._dated(left, right, played_on)
+        g, expected = self._forecast(left, right)
         error = games_a / (games_a + games_b) - expected
         # A team mean has derivative 1/2 for each member.
         info = .25 * g**2 * expected * (1 - expected)
@@ -571,36 +637,37 @@ class DoublesGlickoTR:
             share = max(.2, min(.8, va / (va + vb)))
 
             def update(p, partner, part, variance, sigma):
-                window = (budget * part,) + p.recent[:len(self.kernel) - 1]
-                movement = sum(k * delta for k, delta in zip(self.kernel, window))
+                window = ((budget * part, played_on),) + p.recent[:len(self.kernel) - 1]
+                movement = sum(k * delta * _decay(played_on, day, self.policy)
+                               for k, (delta, day) in zip(self.kernel, window))
                 mu = max(0., min(5000., p.mu + movement))
                 links = dict(p.partners)
                 links[partner.player] = link
                 return DoublesState(p.player, mu, SCALE * math.sqrt(variance), sigma,
-                                    window[:len(self.kernel) - 1], tuple(links.items()))
+                                    window[:len(self.kernel) - 1], tuple(links.items()), played_on)
 
             return update(a, b, share, va, sa), update(b, a, 1 - share, vb, sb)
 
         return side(*left, 1), side(*right, -1)
 
 
-def replay(results, seeds=None):
+def replay(results, seeds=None, *, doubles_seeds=None, policy=DEFAULT):
     """Replay confirmed results ordered by court date, then immutable sequence.
 
     Each result has date (ISO YYYY-MM-DD), sequence, left, right, games and
-    optionally options for weight_for. Seeds apply to singles only. Each yield
+    optionally options for weight_for. Seeds are separate per discipline. Each yield
     is (result, before, after), with both tuples ordered as left then right.
     Replaying a corrected list is also a reference for incremental cascades.
     """
-    singles, doubles = dict(seeds or {}), {}
-    rating = RollingGlickoTR()
+    singles, doubles = dict(seeds or {}), dict(doubles_seeds or {})
+    rating = RollingGlickoTR(policy=policy)
     seen = set()
 
     def order_key(row):
         day, seq = row['date'], row['sequence']
         if (not isinstance(day, str) or day != date.fromisoformat(day).isoformat()
-                or type(seq) is not int or seq < 0):
-            raise ValueError("Use YYYY-MM-DD dates and non-negative integer sequences")
+                or type(seq) is not int):
+            raise ValueError("Use YYYY-MM-DD dates and integer sequences")
         return day, seq
 
     for row in sorted(results, key=order_key):
@@ -615,7 +682,7 @@ def replay(results, seeds=None):
         states = doubles if paired else singles
         before = tuple(states.get(i) or (DoublesState(i) if paired else State()) for i in players)
         a, b = rating.teams(before[:len(left)], before[len(left):], *row['games'],
-                            **row.get('options', {}))
+                            played_on=date.fromisoformat(row['date']), **row.get('options', {}))
         after = a + b
         states.update(zip(players, after))
         yield row, before, after

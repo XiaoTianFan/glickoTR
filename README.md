@@ -2,13 +2,14 @@
 
 [![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD%203--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
-GlickoTR estimates playing strength from the fraction of games won. Version 0.3 keeps **independent singles and doubles ratings**. Both update from the first confirmed result. Each player has a separate five-match window in each discipline. A doubles result changes four individual doubles ratings, using one prediction for the two teams.
+GlickoTR estimates playing strength from the fraction of games won. Version 0.4 keeps **independent singles and doubles ratings**. Both update from the first confirmed result. Each player has a separate five-match window in each discipline. A doubles result changes four individual doubles ratings, using one prediction for the two teams.
 
 Use Python 3.9 or newer. Copy `glickoTR.py` into your project or import it from this checkout. The engine, tests and simulations use only the Python standard library. `ntrp.py` provides the optional display conversion for the YWD ladder.
 
 ## Record a result
 
 ```python
+from datetime import date
 from glickoTR import DoublesState, RollingGlickoTR, State, replay
 from ntrp import estimate
 
@@ -16,28 +17,28 @@ ladder = RollingGlickoTR()
 a, b, c = State(), State(), State()
 
 # A wins 6–3, 6–4. Pass game totals, including each set tiebreak as one game.
-a, b = ladder.match(a, b, 12, 7)
+a, b = ladder.match(a, b, 12, 7, sets=2, played_on=date(2026, 4, 1))
 print(f"{a.mu:.2f}  Estimated NTRP {estimate(a.mu):.2f}")
 
 # A now has two observations and C has one. This match consists only of points.
-a, c = ladder.match(a, c, 8, 10, tiebreak=True)
+a, c = ladder.match(a, c, 8, 10, tiebreak=True, played_on=date(2026, 5, 1))
 
 # Use persistent player IDs and fresh doubles states, even for experienced singles players.
 ad, bd, cd, dd = [DoublesState(key) for key in 'ABCD']
 (ad, dd), (bd, cd) = ladder.teams((ad, dd), (bd, cd), 6, 4, public=True)
 ```
 
-Save **all** returned states in the same transaction. Preview a match by discarding those return values. Keep each player's singles state, doubles state and partnership data separate. Version 0.3 rejects singles states passed to doubles. The old four-player calculation is available explicitly as `legacy_teams` for comparison.
+Save **all** returned states in the same transaction. Preview a match by discarding those return values. Keep each player's singles state, doubles state and partnership data separate. The engine rejects singles states passed to doubles. The old four-player calculation is available explicitly as `legacy_teams` for comparison.
 
 ## Tied and unfinished results
 
-Use `status=TIE` for a timed tie or `status=DNF` for an unfinished fixed-game match. Both use the ordinary game-share weight (1, or 1.5 in a public event). A 3–3 score contributes 50% to each side. An interrupted 3–2 contributes 60% and 40%. The rating change depends on the forecast and previous observations. A 50% share can lower a favorite's rating.
+Use `status=TIE` for a timed tie or `status=DNF` for an unfinished fixed-game match. Both use the games actually played, with the usual length and event multipliers. A 3–3 score contributes 50% to each side. An interrupted 3–2 contributes 60% and 40%. The rating change depends on the forecast and previous observations. A 50% share can lower a favorite's rating.
 
 For a best-of-three or best-of-five match, add the games from every recorded set. Tied and unfinished sets give neither side a set win. If a player reaches the required set wins, use `COMPLETED`. Otherwise record the match as tied or unfinished and leave both win/loss counters unchanged. A knockout advancement choice belongs to the draw and creates no rating observation. A walkover without play uses `WALKOVER`.
 
 ## Chronological replay
 
-Sort confirmed matches by local court date, then immutable confirmation sequence. A late entry gets the last position on its date. A correction retains its sequence, even when its date changes. Pass the original singles starting states as the optional `seeds` mapping. Doubles always starts with a fresh state per ID.
+Sort confirmed matches by local court date, then immutable confirmation sequence. A late entry gets the last position on its date. A correction retains its sequence, even when its date changes. Pass the original singles starting states as the optional `seeds` mapping. Pass independent doubles starting states via `doubles_seeds`. Signed sequences support imported records.
 
 ```python
 from glickoTR import replay
@@ -53,10 +54,19 @@ for game, before, after in replay(results):
 
 The first singles match changes B's state going into the second. C's subsequent singles opponents can also be affected. The doubles result is independent. Use `replay` on the entire corrected list as a reference. A database can optimize this by starting at the earlier of the old and new positions, restoring each participant's first affected pre-match snapshot, and replaying every later match that touches a changed player. Add each new opponent and partner to the set as you go. Preserve dates, IDs and audit timestamps of the other matches.
 
+## Version 0.4.0
+
+Use a fresh replay from original seeds when upgrading. Singles observations now include their court date. Doubles allocations are pairs of movement and date. Never mix v3 snapshots with dated states. Callers without dates can still process an undated series without time effects. For dated observations pass a Python `date` to `played_on` in every forecast and update. The replay API handles ISO dates automatically.
+
+- Limit game-share predictions to 0.1%–99.9% in both disciplines.
+- Before each match, age **each** participant’s deviation from their previous court date in this discipline. After a 14-day grace period, add `90² × (days − 14) / 365.25` to variance. Stop at RD 350 and leave any larger custom RD alone. Only the pre-match uncertainty changes. The saved prior is still the actual state after the preceding result.
+- For a match with G total games and S sets containing play, use `min(2, sqrt(G / 9) × (1 + 0.12 × (1 − 1 / min(S, 5))))`. Pass the number of nonempty sets via `sets` (default 1). A 6–3, 6–3 result has weight about 1.499. An event multiplier of 1.5 applies after capping. Standalone tiebreak and retirement rules already adjust for evidence and retain their own weights.
+- Multiply each window share by `2 ** (−age_days / 120)` using the original observation date. The same decay applies to frozen doubles movements. Do not redistribute expired evidence or decay the player's mean during inactivity. Existing partner terms stay separate.
+
 ## Singles and the rolling window
 
 1. Freeze each opponent's pre-match rating and deviation. The immutable `State` holds the current rating, deviation, volatility and at most four prior observations, newest first.
-2. Record the share of games won. Standard matches have weight 1. A points-only contest uses point share at 0.6. A retirement uses `0.8 × min(1, games / 18)`. Public events multiply the weight by 1.5. A walkover contributes zero and leaves the window intact. A tiebreak **within a set** contributes one game. Optional point details are never added to that total.
+2. Record the share of games won. A nine-game single set has weight 1. Apply the length factor below to standard matches. A points-only contest uses point share at 0.6. A retirement uses `0.8 × min(1, games / 18)`. Public events multiply the weight by 1.5. A walkover contributes zero and leaves the window intact. A tiebreak **within a set** contributes one game. Optional point details are never added to that total.
 3. Use the current match and up to four prior observations for that player. Assign the following fractions of each match's own weight, from newest to oldest.
 
 | Results available | Current | Previous | Two back | Three back | Four back |
@@ -67,9 +77,9 @@ The first singles match changes B's state going into the second. C's subsequent 
 | 4 | 75% | 15% | 6% | 3% | |
 | 5 or more | 75% | 15% | 6% | 3% | 1% |
 
-The first result moves the rating immediately. The remaining fractions of that result enter as the player returns. No renormalization is applied to short windows. Each observation contributes at most its full base weight over its lifetime. A player with one match and a player with 50 matches use different amounts of history in the same encounter.
+The first result moves the rating immediately. The remaining fractions of that result enter as the player returns. No renormalization is applied to short windows. The fractions below are upper bounds before time decay. Each observation contributes at most its full base weight over its lifetime. A player with one match and a player with 50 matches use different amounts of history in the same encounter.
 
-For each observation, the expected game share is evaluated at the player's current mean against the **frozen** opponent. Let `s = 173.7178`, `g = 1 / sqrt(1 + 3 (opponent_phi / s)² / π²)` and `E = clamp(logistic(g (mu − opponent_mu) / s), 0.1, 0.9)`. With effective weight `w` and observed share `f` the update uses
+For each observation, the expected game share is evaluated at the player's current mean against the **frozen** opponent. Let `s = 173.7178`, `g = 1 / sqrt(1 + 3 (opponent_phi / s)² / π²)` and `E = clamp(logistic(g (mu − opponent_mu) / s), 0.001, 0.999)`. With effective weight `w` and observed share `f` the update uses
 
 ```text
 D = sum(w × g × (f − E))
@@ -80,7 +90,7 @@ mu_new  = clamp(mu + s × P × D, 0, 5000)
 phi_new = s × sqrt(P)
 ```
 
-Volatility uses the site's GlickoTR equation with per-unit variance `V`, movement term `D` and `tau = 0.5`. The full expression is in `_volatility`. The one-match site reference is `RollingGlickoTR((1.0,))`. The older `Glicko2` API below retains its original defaults and batch equations for compatibility. Choose one engine for a history and replay from its initial ratings when changing engines.
+Volatility uses the site's GlickoTR equation with per-unit variance `V`, movement term `D` and `tau = 0.5`. The full expression is in `_volatility`. The one-match v3 reference is `RollingGlickoTR((1.0,), policy=V3)`. The older `Glicko2` API below retains its original defaults and batch equations for compatibility. Choose one engine for a history and replay from its initial ratings when changing engines.
 
 ## Doubles
 
@@ -93,7 +103,7 @@ Let `s = 173.7178`. For each side, average the two means and subtract 6% of the 
 ```text
 strength(A, B) = (μA + μB) / 2 − 0.06 × |μA − μB| + pair_effect(A, B)
 g = 1 / sqrt(1 + 3 × (r / s)² / π²)
-E = clamp(logistic(g × (strength(A, B) − strength(C, D)) / s), 0.1, 0.9)
+E = clamp(logistic(g × (strength(A, B) − strength(C, D)) / s), 0.001, 0.999)
 ```
 
 The sides expect complementary game shares `E` and `1 − E`. These numbers predict shares of games won. A match win probability would require a separate scoring model. Swapping partners within a side leaves predictions unchanged.
@@ -113,7 +123,7 @@ Vᵢ = 1 / (1 / ((φᵢ / s)² + σᵢ'²) + w × I)
 Use `+D` on the left and `−D` on the right. A pair receives a total movement of `gain × s × (V₁ + V₂) × signed_D`. Allocate `clamp(V₁ / (V₁ + V₂), 0.2, 0.8)` to the first partner and the remainder to the second. Less certain players usually move more. Each team has its own uncertainty budget, so the update need not sum to zero across the four players.
 
 - The gain is 0.8 once both players have appeared with other partners. Until then, use `max(0.4, 0.8 / sqrt(1 + n / 12))` with `n` prior matches together. Repeated exclusive partnerships provide limited individual evidence.
-- Update uncertainty once. Freeze each player's movement allocation. Release it over that player's next five doubles updates including the current one, in the same 75/15/6/3/1 proportions as singles. Unreleased changes stay with the individual across partner changes. Clamp the resulting μ to [0, 5000].
+- Update uncertainty once. Freeze each player's movement allocation. Release it over that player's next five doubles updates including the current one, in the same time-discounted 75/15/6/3/1 proportions as singles. Unreleased changes stay with the individual across partner changes. Clamp the resulting μ to [0, 5000].
 - Both partners store identical counts, weighted mass and residual sum for this pairing. Only add mass after **both** have played with another partner. Each eligible result adds weight `w` and weighted sample `w × clamp(previous_effect + signed(f − E) × 4s / g, −300, 300)`. The forecast uses zero before the fourth appearance together and then clamps `residual_sum / (32 + mass)` to ±50. This dampens small samples. Fixed partners never earn a separate effect from their shared results alone.
 
 ### Worked example
@@ -122,17 +132,19 @@ With no earlier allocations, deviations of 150 and volatility 0.06, an 1800/1200
 
 ## Estimated NTRP
 
-`ntrp.estimate(mu)` interpolates linearly between these local reference points using the unrounded rating. Display two decimal places after the first result and a dash for unrated players.
+Use `ntrp.estimate(mu)` with the unrounded mean, displaying two decimals after the first result. The frozen constrained cubic Hermite spline has continuous first derivatives, zero endpoint slopes and monotone segments. The analytic peak slope is under 0.00721 per rating point. The previous peak was 0.0125.
 
-| GlickoTR | ≤1284 | 1445 | 1611 | 1677 | 1717 | 1840 | ≥2086 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Estimate | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 6.00 |
+| GlickoTR | ≤1287 | 1455 | 1568 | 1646 | 1720 | 1815 | 1910 | ≥2005 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Estimate | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 5.50 | 6.00 |
 
-These values are calibrated for one community. After chronological replay, all 25 supplied singles reference players fell inside their intended bands at display precision. The four anchors at 2.50 set the lower plateau. Interior breakpoints use the midpoint of the gap between adjacent groups. The top of the 4.50–5.00 group sets 5.00. Two more equal half-point intervals reach the 6.00 ceiling, checked against the 6+ anchor. `fit_knots` reproduces the fit from six ascending sets of **post-replay** means. It rejects overlapping groups by default. The site fit used `rounding_tolerance=1` to allow a sub-point overlap when the two-decimal estimates still match every supplied band. Doubles uses this scale provisionally until there are independent doubles anchors.
+The 25 local singles references all fall within their supplied bands at display precision after replay. `fit_knots` smooths interior gap centers subject to band bounds, penalizing squared second differences. The first and last empirical groups set 2.50 and 5.00. Extend the last half-step spacing twice for the high tail and check the 6+ anchor separately. `spline` minimizes integrated squared curvature under monotonicity constraints. `initial_rating` returns the inverse at the eight signup levels only. Preserve existing initial means when replaying.
 
-This is an unofficial display scale. Two decimal places are a display convention and do not establish measured accuracy. The calibration group is also the fit sample. The estimate never enters the rating update or breaks ranking ties.
+These are community estimates with in-sample calibration. Two decimals express display precision. Doubles shares the same scale pending independent anchors. The display never enters a match update or breaks ranking ties.
 
 ## Verification
+
+See [the season study](benchmarks/SEASONS.md) for the 0.4.0 release.
 
 Run `python3 -m unittest -v`. See [the simulation report](benchmarks/README.md) for singles and doubles experiments, reproducible seeds, confidence intervals and tradeoffs. The [website](https://github.com/XiaoTianFan/YWD-deployment) uses the same equations in PostgreSQL. [Reference match vectors](benchmarks/reference.json) cover asynchronous player histories, the fifth and sixth matches, a retirement, a points-only contest and doubles.
 

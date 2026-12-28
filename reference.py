@@ -35,6 +35,18 @@ def generate():
     ]
     records = [dict(sequence=i, date='2026-04-11', left=a, right=b, games=g, options=o)
                for i, (a, b, g, o) in enumerate(games)]
+    # Include season gaps, real multi-set lengths and both ladders. Match
+    # totals are paired with set scores for the database integration test.
+    for day, left, right, scores, public in [
+        ('2026-04-12', [0], [4], [[6,3],[4,6],[6,1]], True),
+        ('2026-04-12', [0,5], [1,2], [[6,2],[6,4]], False),
+        ('2026-08-10', [1], [0], [[4,3],[4,2]], False),
+        ('2027-03-20', [0,1], [2,5], [[7,5],[6,7],[6,2],[5,7],[7,6]], True),
+        ('2027-03-20', [2], [3], [[6,0]], False),
+    ]:
+        records.append(dict(sequence=len(records),date=day,left=left,right=right,
+                            games=list(map(sum,zip(*scores))),scores=scores,
+                            options=dict(sets=len(scores),public=public)))
     for record, _, states in replay(records):
         record['after'] = [[p.mu, p.phi, p.sigma] for p in states]
         yield json.dumps(record, separators=(',', ':'))
