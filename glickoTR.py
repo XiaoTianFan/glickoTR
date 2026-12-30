@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Hashable, Tuple
 
-__version__ = '0.4.1'
+__version__ = '0.5.0'
 
 # Constants for match status
 COMPLETED = 'completed'

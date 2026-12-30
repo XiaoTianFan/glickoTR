@@ -5,7 +5,7 @@ import math
 from functools import lru_cache
 from statistics import median
 
-KNOTS = (1019, 1236, 1453, 1566, 1645, 1719, 1815, 1911, 2007, 2103, 2199)
+KNOTS = (1025, 1241, 1451, 1559, 1636, 1713, 1809, 1905, 2004, 2102, 2200)
 LEVELS = tuple(i / 2 for i in range(4, 15))
 
 

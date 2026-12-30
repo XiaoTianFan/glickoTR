@@ -2,11 +2,32 @@
 
 [![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD%203--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
-GlickoTR estimates playing strength from the fraction of games won. Version 0.4 keeps **independent singles and doubles ratings**. Both update from the first confirmed result. Each player has a separate five-match window in each discipline. A doubles result changes four individual doubles ratings, using one prediction for the two teams.
+GlickoTR 0.5 estimates playing strength from game shares. Use `daily.DailySingles` for singles and the independent `DoublesGlickoTR` for doubles. Both accept results from a player's first match. Python 3.9+, standard library only.
 
-Use Python 3.9 or newer. Copy `glickoTR.py` into your project or import it from this checkout. The engine, tests and simulations use only the Python standard library. `ntrp.py` provides the optional display conversion for the YWD ladder.
+## Joint singles ratings
 
-## Record a result
+```python
+from datetime import date
+from daily import DailySingles
+
+model = DailySingles()
+model.apply(1, date(2026, 4, 1), "B", "C", 6, 4)
+changed = model.apply(2, date(2026, 4, 4), "B", "A", 6, 2)
+print({p: round(s.mu, 2) for p, s in changed.items()})
+```
+
+Save every changed player. Only the two participants receive a match and update their last-played dates. Each court date starts with a frozen joint distribution. Every new score refits that date from its opening. Use unique keys. To edit or delete, replace or remove the observation, then use `daily.replay_singles` on the corrected ledger starting with the original seeds. Never feed a fitted day back into itself. Persist full daily state or rebuild from the original results. The old per-player window is incompatible with this model.
+
+- Keep shared uncertainty only for players who played in the preceding seven days. Discount off-diagonal covariance by 2^(-days/7). Keep the accumulated mean. A returning player retains individual uncertainty with the existing 14-day inactivity grace and aging.
+- Discount each match's volume by dividing by sqrt(1 + prior meetings within seven days + (meetings today − 1)/2). Count meetings symmetrically regardless of side. The last term averages over possible orders on the same date.
+- Use the 75/15/6/3/1 kernel below. For each player separately, average the deferred shares over all possible within-day positions. A day's group of n releases an additional sum of (n−j) K[j]/n for j=1 through min(n−1,4) per result on that day. Later, use `release` to consume fractions for each newly played position. Frozen opponent observations retain the opening mean and aged RD. Keep tied groups together until every member's deferred budget is spent. The 120-day evidence decay still applies.
+- For a row with effective weight w, predict E as below. Use score gradient d=w g (f−E) and information h=w g² E (1−E). Use RMS of both RDs for fresh rows, opponent RD for the reserved fractions. Apply the existing volatility function once per player-day with all terms and add one volatility variance per played match. The own-only anchor uses these terms against fixed opponents.
+- Work in units of 173.7178. Apply deferred information locally, with variance v=1/(1/v0+sum h) and shift v sum d. Scale corresponding covariance rows and columns by sqrt(v/v0). For every fresh 75% term with signed incidence vector a, let b=V a and q=1+h aᵀb. Update x by b(d−h aᵀx)/q and subtract h bbᵀ/q from V. This solves a single day-opening quadratic. Each result supplies one shared factor. Solving it requires no repeated message propagation.
+- The daily joint mean J may differ from the direct anchor D by at most 10 points after blending. Set l=min(1,10/|J−D|), using 1 at zero. Publish D+l(J−D), clipped to [0,5000]. Retain sqrt(lᵢ lⱼ) Vᵢⱼ off-diagonal and lᵢ Vᵢᵢ+(1−lᵢ) Vdirectᵢ on the diagonal. This preserves positive definiteness. A player with no game today has yesterday's mean as anchor. Two successive live estimates can differ by up to 20 points on other people's matches.
+- Run `python -m unittest discover` and `python daily_simulation.py`. The latter compares forecast error on seeded synthetic clustered schedules. Joint closing estimates are order independent to floating-point precision. Intermediate changes depend on which results are already available.
+
+## Legacy pairwise example and doubles API
+
 
 ```python
 from datetime import date
@@ -36,7 +57,7 @@ Use `status=TIE` for a timed tie or `status=DNF` for an unfinished fixed-game ma
 
 For a best-of-three or best-of-five match, add the games from every recorded set. Tied and unfinished sets give neither side a set win. If a player reaches the required set wins, use `COMPLETED`. Otherwise record the match as tied or unfinished and leave both win/loss counters unchanged. A knockout advancement choice belongs to the draw and creates no rating observation. A walkover without play uses `WALKOVER`.
 
-## Chronological replay
+## Legacy chronological replay
 
 Sort confirmed matches by local court date, then immutable confirmation sequence. A late entry gets the last position on its date. A correction retains its sequence, even when its date changes. Pass the original singles starting states as the optional `seeds` mapping. Pass independent doubles starting states via `doubles_seeds`. Signed sequences support imported records.
 
@@ -63,7 +84,7 @@ Use a fresh replay from original seeds when upgrading. Singles observations now 
 - For a match with G total games and S sets containing play, use `min(2, sqrt(G / 9) × (1 + 0.12 × (1 − 1 / min(S, 5))))`. Pass the number of nonempty sets via `sets` (default 1). A 6–3, 6–3 result has weight about 1.499. An event multiplier of 1.5 applies after capping. Standalone tiebreak and retirement rules already adjust for evidence and retain their own weights.
 - Multiply each window share by `2 ** (−age_days / 120)` using the original observation date. The same decay applies to frozen doubles movements. Do not redistribute expired evidence or decay the player's mean during inactivity. Existing partner terms stay separate.
 
-## Singles and the rolling window
+## Legacy singles and the rolling window
 
 1. Freeze each opponent's pre-match rating and deviation. The immutable `State` holds the current rating, deviation, volatility and at most four prior observations, newest first.
 2. Record the share of games won. A nine-game single set has weight 1. Apply the length factor below to standard matches. A points-only contest uses point share at 0.6. A retirement uses `0.8 × min(1, games / 18)`. Public events multiply the weight by 1.5. A walkover contributes zero and leaves the window intact. A tiebreak **within a set** contributes one game. Optional point details are never added to that total.
@@ -132,15 +153,13 @@ With no earlier allocations, deviations of 150 and volatility 0.06, an 1800/1200
 
 ## Estimated NTRP
 
-Version 0.4.1 extends the local estimate to 2.00–7.00. Use `ntrp.estimate(mu)` with the unrounded rating and display two decimals after the first result. The match update equations are unchanged.
+Version 0.5 retains the 2.00–7.00 scale. Use `ntrp.estimate(mu)` with the unrounded rating and display two decimals after the first result.
 
-| GlickoTR | ≤1019 | 1236 | 1453 | 1566 | 1645 | 1719 | 1815 | 1911 | 2007 | 2103 | ≥2199 |
+| GlickoTR | ≤1025 | 1241 | 1451 | 1559 | 1636 | 1713 | 1809 | 1905 | 2004 | 2102 | ≥2200 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Estimate | 2.00 | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 5.50 | 6.00 | 6.50 | 7.00 |
 
-The calibration uses the same 25 local singles references after chronological replay. `fit_knots` smooths gaps between adjacent bands from 3.0 through 4.5, penalizing squared second differences relative to the observed outer edges. With the old floor removed, the 2.5 knot is centered at the median of that group and checked to the nearest half level. The remaining five reference bands are checked to two decimals.
-
-The 2.0 knot extends the 2.5–3.0 spacing downward. The four knots above 5.0 extend the 4.5–5.0 spacing upward. A single 6+ reference only checks the lower bound. The tails are extrapolations with little evidence.
+The new knots preserve the previous conversion as closely as possible on replay. The fit penalizes changes in individual estimates and sorted quantiles, with extra weight on active users. It regularizes changes from the former knots and their second differences. Endpoints have limited evidence. The older band-based fitter remains available for reference.
 
 `spline` minimizes integrated squared curvature subject to monotonicity constraints. The derivative is continuous, vanishes at both plateaus and peaks below 0.00712 per rating point. `initial_rating` inverts the eleven signup levels. Keep existing initial means when updating calibration. Explicit seven-knot inputs from 0.4.0 retain their original 2.50–6.00 scale.
 

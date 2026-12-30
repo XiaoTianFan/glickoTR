@@ -76,7 +76,7 @@ class SeasonTests(unittest.TestCase):
 
     def test_spline(self):
         self.assertEqual([initial_rating(i/2) for i in range(4,15)],
-                         [1019,1236,1453,1566,1645,1719,1815,1911,2007,2103,2199])
+                         [1025,1241,1451,1559,1636,1713,1809,1905,2004,2102,2200])
         for x,y,d in spline():
             self.assertEqual(estimate(x), y)
             self.assertAlmostEqual((estimate(x+.001)-estimate(x-.001))/.002,d,places=6)
