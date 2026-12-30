@@ -2,7 +2,7 @@
 
 [![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD%203--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
-GlickoTR 0.5 estimates playing strength from game shares. Use `daily.DailySingles` for singles and the independent `DoublesGlickoTR` for doubles. Both accept results from a player's first match. Python 3.9+, standard library only.
+GlickoTR 0.5.1 estimates playing strength from game shares. Use `daily.DailySingles` for singles and the independent `DoublesGlickoTR` for doubles. Both accept results from a player's first match. Python 3.9+, standard library only.
 
 ## Joint singles ratings
 
@@ -23,8 +23,10 @@ Save every changed player. Only the two participants receive a match and update 
 - Use the 75/15/6/3/1 kernel below. For each player separately, average the deferred shares over all possible within-day positions. A day's group of n releases an additional sum of (n−j) K[j]/n for j=1 through min(n−1,4) per result on that day. Later, use `release` to consume fractions for each newly played position. Frozen opponent observations retain the opening mean and aged RD. Keep tied groups together until every member's deferred budget is spent. The 120-day evidence decay still applies.
 - For a row with effective weight w, predict E as below. Use score gradient d=w g (f−E) and information h=w g² E (1−E). Use RMS of both RDs for fresh rows, opponent RD for the reserved fractions. Apply the existing volatility function once per player-day with all terms and add one volatility variance per played match. The own-only anchor uses these terms against fixed opponents.
 - Work in units of 173.7178. Apply deferred information locally, with variance v=1/(1/v0+sum h) and shift v sum d. Scale corresponding covariance rows and columns by sqrt(v/v0). For every fresh 75% term with signed incidence vector a, let b=V a and q=1+h aᵀb. Update x by b(d−h aᵀx)/q and subtract h bbᵀ/q from V. This solves a single day-opening quadratic. Each result supplies one shared factor. Solving it requires no repeated message propagation.
-- The daily joint mean J may differ from the direct anchor D by at most 10 points after blending. Set l=min(1,10/|J−D|), using 1 at zero. Publish D+l(J−D), clipped to [0,5000]. Retain sqrt(lᵢ lⱼ) Vᵢⱼ off-diagonal and lᵢ Vᵢᵢ+(1−lᵢ) Vdirectᵢ on the diagonal. This preserves positive definiteness. A player with no game today has yesterday's mean as anchor. Two successive live estimates can differ by up to 20 points on other people's matches.
+- The daily joint mean J may differ from the direct anchor D by at most **25 points** after blending by default. Set l=min(1,limit/|J−D|), using 1 at zero. Publish D+l(J−D), clipped to [0,5000]. Retain sqrt(lᵢ lⱼ) Vᵢⱼ off-diagonal and lᵢ Vᵢᵢ+(1−lᵢ) Vdirectᵢ on the diagonal. This preserves positive definiteness. A player with no game today has yesterday's mean as anchor. Two successive live estimates can differ by up to 50 points on other people's matches under this default.
 - Run `python -m unittest discover` and `python daily_simulation.py`. The latter compares forecast error on seeded synthetic clustered schedules. Joint closing estimates are order independent to floating-point precision. Intermediate changes depend on which results are already available.
+
+Set `DailySingles(limit=...)` or `replay_singles(..., limit=...)` to match the configured singles limit. Changing this bound changes both the estimated means and retained covariance. Replay from original seeds, discarding older daily checkpoints. Use `limit=10` to reproduce 0.5.0.
 
 ## Legacy pairwise example and doubles API
 
@@ -153,15 +155,26 @@ With no earlier allocations, deviations of 150 and volatility 0.06, an 1800/1200
 
 ## Estimated NTRP
 
-Version 0.5 retains the 2.00–7.00 scale. Use `ntrp.estimate(mu)` with the unrounded rating and display two decimals after the first result.
+Version 0.5.1 retains the 2.00–7.00 scale. Use `ntrp.estimate(mu)` with the unrounded rating and display two decimals after the first result.
 
-| GlickoTR | ≤1025 | 1241 | 1451 | 1559 | 1636 | 1713 | 1809 | 1905 | 2004 | 2102 | ≥2200 |
+| GlickoTR | ≤1033 | 1245 | 1452 | 1556 | 1631 | 1709 | 1803 | 1898 | 1995 | 2093 | ≥2191 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Estimate | 2.00 | 2.50 | 3.00 | 3.50 | 4.00 | 4.50 | 5.00 | 5.50 | 6.00 | 6.50 | 7.00 |
 
-The new knots preserve the previous conversion as closely as possible on replay. The fit penalizes changes in individual estimates and sorted quantiles, with extra weight on active users. It regularizes changes from the former knots and their second differences. Endpoints have limited evidence. The older band-based fitter remains available for reference.
+Use the same eleven increasing rating values for both `estimate(mu, knots)` and `initial_rating(level, knots)` on a configured deployment. The table contains release defaults. For historical comparisons, use `ntrp.KNOTS_050` with the 10-point replay limit.
 
-`spline` minimizes integrated squared curvature subject to monotonicity constraints. The derivative is continuous, vanishes at both plateaus and peaks below 0.00712 per rating point. `initial_rating` inverts the eleven signup levels. Keep existing initial means when updating calibration. Explicit seven-knot inputs from 0.4.0 retain their original 2.50–6.00 scale.
+The calibration aims to keep the center stable and slightly increase separation at the tails. For an old estimate y, its target is `clamp(y + 0.025 min(0,y−3) + 0.02 max(0,y−3.5), 2, 7)`. Fit to the same players after replay, using unrounded estimates. Also apply the target to the previous curve at 25-point intervals from 1025 to 2200 to stabilize sparsely observed levels.
+
+For knot offsets u from 0.5.0, minimize the sum of squared residuals from these groups. Coefficients multiply residuals before squaring.
+
+- Individual errors against target, plus 0.60 times the active players' errors.
+- 0.65 times the differences between sorted estimates and sorted targets.
+- Errors at the fixed rating intervals above.
+- 0.003 times u and 0.004 times the second differences of u.
+
+Bound each offset to ±25 rating points, then round the fitted knots to integers. This once-per-release fit is separate from the older band-based fitter.
+
+`spline` minimizes integrated squared curvature subject to monotonicity constraints. The derivative is continuous, vanishes at both plateaus and peaks below 0.00712 per rating point for the release defaults. `initial_rating` inverts the eleven signup levels. Keep existing initial means when updating calibration. Explicit seven-knot inputs from 0.4.0 retain their original 2.50–6.00 scale.
 
 These are community estimates with in-sample calibration. Two decimals express display precision. Doubles shares the same scale pending independent anchors. The display never enters a match update or breaks ranking ties.
 

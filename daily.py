@@ -1,4 +1,4 @@
-"""GlickoTR 0.5 singles. Daily joint information filter with a bounded seven-day graph.
+"""GlickoTR 0.5.1 singles. Daily joint information filter with a bounded seven-day graph.
 
 The match ID is a uniqueness key. Always replace a corrected record in the
 source ledger and replay from a clean checkpoint before the affected date.
@@ -21,6 +21,9 @@ from glickoTR import (
     impact,
     weight_for,
 )
+
+
+DEFAULT_LIMIT = 25.0
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,7 @@ class DailySingles:
     only, use settle() once per calendar date with the complete slate.
     """
 
-    def __init__(self, seeds=None, *, limit=10.0, rematch=1.0):
+    def __init__(self, seeds=None, *, limit=DEFAULT_LIMIT, rematch=1.0):
         self.states = {}
         for key, v in (seeds or {}).items():
             if (
@@ -232,13 +235,14 @@ class DailySingles:
         return changed
 
 
-def replay_singles(results, seeds=None):
+def replay_singles(results, seeds=None, *, limit=DEFAULT_LIMIT):
     """Yield (result, prior, posterior) including any third-party changes.
 
     Use the same row format as glickoTR.replay for dated singles results.
     Confirmation sequence orders snapshots, never the closing fit.
+    Pass the configured limit for this replay (e.g., 10 for a 0.5.0 ledger).
     """
-    model = DailySingles(seeds)
+    model = DailySingles(seeds, limit=limit)
     for row in sorted(results, key=lambda m: (m["date"], m["sequence"])):
         (a,), (b,) = row["left"], row["right"]
         before = model.states.copy()

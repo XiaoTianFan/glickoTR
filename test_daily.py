@@ -42,10 +42,29 @@ class JointTests(unittest.TestCase):
             n = m.states["C"]
             if age <= 7:
                 self.assertGreater(n.mu, s.mu)
-                self.assertLessEqual(n.mu - s.mu, 10.0)
+                self.assertLessEqual(n.mu - s.mu, m.limit)
             else:
                 self.assertEqual(n, s)
             self.assertEqual((s.last_played, s.recent), (n.last_played, n.recent))
+
+    def test_configured_joint_bound_and_legacy_replay(self):
+        # A dominant public performance moves a recent nonparticipant
+        # by over 25 points before blending. Check both directions.
+        for direction in (1, -1):
+            rows = [
+                dict(sequence=1, date=self.first.isoformat(), left=["B"], right=["C"],
+                     games=[6, 4], options=dict(public=True)),
+                dict(sequence=2, date=(self.first + timedelta(1)).isoformat(),
+                     left=["B"], right=["A"], games=[18, 0][::direction],
+                     options=dict(sets=3, public=True)),
+            ]
+            for expected, config in [(25, {}), (10, {"limit": 10}), (4, {"limit": 4})]:
+                _, before, after = list(replay_singles(rows, **config))[-1]
+                self.assertAlmostEqual(after["C"].mu - before["C"].mu, direction * expected)
+                self.assertEqual(after["C"].last_played, self.first)
+                self.assertEqual(after["C"].recent, before["C"].recent)
+        for invalid in (-1, 5001, float("nan"), float("inf")):
+            self.assertRaises(ValueError, DailySingles, limit=invalid)
 
     def test_release(self):
         for k, v in enumerate((0.15, 0.06, 0.03, 0.01, 0, 0)):
@@ -95,6 +114,6 @@ class JointTests(unittest.TestCase):
             m.apply(i, d, a, b, 6, r.randrange(6), public=i % 3 == 0)
             for p, u in m.direct.items():
                 state = m.states[p]
-                self.assertLessEqual(abs(u.mu - state.mu), 10.000001)
+                self.assertLessEqual(abs(u.mu - state.mu), m.limit + 1e-6)
                 self.assertTrue(0 < state.phi <= 351)
                 self.assertLessEqual(len(state.recent), 4)

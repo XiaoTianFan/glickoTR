@@ -1,11 +1,12 @@
-"""Community NTRP approximation. Fit once from replayed reference bands.
+"""Community NTRP approximation. Pass custom knots to match a configured deployment.
 Only a new account's explicit self-assessment supplies an initial mean.
 """
 import math
 from functools import lru_cache
 from statistics import median
 
-KNOTS = (1025, 1241, 1451, 1559, 1636, 1713, 1809, 1905, 2004, 2102, 2200)
+KNOTS_050 = (1025, 1241, 1451, 1559, 1636, 1713, 1809, 1905, 2004, 2102, 2200)
+KNOTS = (1033, 1245, 1452, 1556, 1631, 1709, 1803, 1898, 1995, 2093, 2191)
 LEVELS = tuple(i / 2 for i in range(4, 15))
 
 
@@ -116,9 +117,9 @@ def estimate(mu, knots=KNOTS):
     return curve[-1][1]
 
 
-def initial_rating(level):
+def initial_rating(level, knots=KNOTS):
     """Inverse at one of the eleven supported self-assessment levels."""
-    for x, y, _ in spline():
+    for x, y, _ in spline(tuple(knots)):
         if level == y:
             return round(x)
     raise ValueError("Select a half level from 2.0 to 7.0")

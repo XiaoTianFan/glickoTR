@@ -5,7 +5,7 @@ import unittest
 
 from glickoTR import (DEFAULT, State, DoublesState, DoublesGlickoTR, RollingGlickoTR,
                       _age, _decay, expected_fraction, volume, weight_for, replay)
-from ntrp import estimate, fit_knots, initial_rating, spline
+from ntrp import KNOTS_050, estimate, fit_knots, initial_rating, spline
 
 DAY = date(2024, 2, 29)
 
@@ -74,9 +74,24 @@ class SeasonTests(unittest.TestCase):
         self.assertRaises(ValueError, spline, (1, 2))
         self.assertRaises(ValueError, spline, (*legacy[:-1], float('inf')))
 
+    def test_calibration_continuity_and_configured_signup(self):
+        for lo, hi in ((1100, 1400), (1800, 2100)):
+            ratio = (estimate(hi) - estimate(lo)) / (
+                estimate(hi, KNOTS_050) - estimate(lo, KNOTS_050)
+            )
+            self.assertTrue(1.0 < ratio < 1.03)
+        self.assertEqual(round(estimate(1500), 2), 3.20)
+        self.assertEqual(round(estimate(1500, KNOTS_050), 2), 3.19)
+        custom = [1030 + i * 105 for i in range(11)]
+        for i, mu in enumerate(custom):
+            level = 2.0 + i / 2
+            self.assertEqual(initial_rating(level, custom), mu)
+            self.assertEqual(estimate(mu, custom), level)
+        self.assertRaises(ValueError, initial_rating, 3.5, [1000] * 11)
+
     def test_spline(self):
         self.assertEqual([initial_rating(i/2) for i in range(4,15)],
-                         [1025,1241,1451,1559,1636,1713,1809,1905,2004,2102,2200])
+                         [1033,1245,1452,1556,1631,1709,1803,1898,1995,2093,2191])
         for x,y,d in spline():
             self.assertEqual(estimate(x), y)
             self.assertAlmostEqual((estimate(x+.001)-estimate(x-.001))/.002,d,places=6)

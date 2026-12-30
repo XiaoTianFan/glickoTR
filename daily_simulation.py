@@ -35,7 +35,7 @@ def simulate(groups=250, seed=717):
             base[a], base[b] = legacy.match(base[a], base[b], x, 9 - x, played_on=day)
             m.apply(j, day, a, b, x, 9 - x)
             assert all(
-                abs(m.states[p].mu - u.mu) < 10.000001 for p, u in m.direct.items()
+                abs(m.states[p].mu - u.mu) <= m.limit + 1e-6 for p, u in m.direct.items()
             )
             total += 1
     return total, [100 * math.sqrt(e / total) for e in scores]
